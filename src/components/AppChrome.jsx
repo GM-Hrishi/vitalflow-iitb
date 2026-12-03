@@ -1,6 +1,7 @@
 import { NavLink, Outlet } from 'react-router'
 
 import { isFirebaseConfigured } from '../lib/firebase.js'
+import { AlarmAnnouncer } from './AlarmAnnouncer.jsx'
 import { Icon } from './Icon.jsx'
 import { ThemeSwitch } from './ThemeSwitch.jsx'
 
@@ -43,6 +44,7 @@ export function AppChrome() {
         {!isFirebaseConfigured && <DemoBadge />}
         <ThemeSwitch />
       </header>
+      <AlarmAnnouncer />
       <main id="main" className="vf-main" tabIndex={-1}>
         <Outlet />
       </main>

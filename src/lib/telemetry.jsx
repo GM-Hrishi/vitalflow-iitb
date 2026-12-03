@@ -60,6 +60,8 @@ export function TelemetryProvider({ children }) {
     // False while the browser itself has lost the database: offline detection pauses then.
     connected: isMockMode,
   })
+  // Which beds have had their first history answer (even an empty one), so the chart can tell loading from empty.
+  const [trendReady, setTrendReady] = useState(/** @type {Record<string, true>} */ ({}))
   const [attempt, setAttempt] = useState(0)
   const [now, setNow] = useState(() => Date.now())
 
@@ -84,6 +86,7 @@ export function TelemetryProvider({ children }) {
       trend[id] = mockHistory(id, raw.flowRateMlPerHr ?? 0, startedAt)
     }
     setData((prev) => mergeLoggedHistory(prev, trend))
+    setTrendReady(Object.fromEntries(Object.keys(trend).map((id) => [id, true])))
     const timer = setInterval(tick, 1000)
     setEvents(parseEvents(mockEvents(startedAt)))
     return () => clearInterval(timer)
@@ -170,8 +173,9 @@ export function TelemetryProvider({ children }) {
               .filter(Boolean)
               .sort((a, b) => a.t - b.t)
             setData((prev) => mergeLoggedHistory(prev, { [id]: samples }))
+            setTrendReady((prev) => (prev[id] ? prev : { ...prev, [id]: true }))
           },
-          () => {},
+          () => setTrendReady((prev) => (prev[id] ? prev : { ...prev, [id]: true })),
         ),
       )
     }
@@ -186,10 +190,11 @@ export function TelemetryProvider({ children }) {
       Object.values(data.readings).map((reading) => ({
         ...deriveBedState(reading, data.trackers[reading.id], now, { connected: conn.connected }),
         history: data.history[reading.id] ?? [],
+        trendReady: Boolean(trendReady[reading.id]),
         events: events[reading.id] ?? [],
         control: control[reading.id] ?? null,
       })),
-    [data, control, events, now, conn.connected],
+    [data, control, events, trendReady, now, conn.connected],
   )
 
   const value = useMemo(

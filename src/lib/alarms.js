@@ -53,6 +53,13 @@ export function resolveAlarm(name) {
   return { kind: name, tier: 'medium', icon: 'info', label: sanitizeText(name, 32) || 'Unknown alarm', order: 99 }
 }
 
+const UNRESPONSIVE_WHY = {
+  'no-pulse': 'No pulse detected',
+  'low-hr': 'Very low heart rate',
+  'low-spo2': 'Very low oxygen reading',
+  sim: 'Demonstration signal',
+}
+
 /** Short plain sentence with the numbers behind an alarm, or undefined. */
 export function describeAlarm(kind, reading) {
   const r = reading ?? {}
@@ -83,7 +90,7 @@ export function describeAlarm(kind, reading) {
     case 'irregular-rhythm':
       return 'Check the pulse by hand.'
     case 'patient-unresponsive':
-      return 'Check the patient now.'
+      return `${UNRESPONSIVE_WHY[r.unresponsiveWhy] ? UNRESPONSIVE_WHY[r.unresponsiveWhy] + '. ' : ''}Check the patient now.`
     case 'unit-offline':
       return 'The unit has stopped sending data. Check its power and Wi-Fi.'
     case 'weight-sensor-offline':

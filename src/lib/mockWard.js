@@ -116,7 +116,7 @@ function seeded(seed) {
 }
 
 /**
- * About one hour of one-per-30-s flow history for a bed, as normalizeHistorySample
+ * About one hour of one-per-second flow history for a bed, as normalizeHistorySample
  * would return it. The flow wanders around the bed's current flow.
  * @param {string} id
  * @param {number} flow  Current flow, mL/h.
@@ -125,7 +125,7 @@ function seeded(seed) {
 export function mockHistory(id, flow, now) {
   const rand = seeded(id)
   const out = []
-  for (let t = now - HOUR; t <= now; t += 30_000) {
+  for (let t = now - HOUR; t <= now; t += 1_000) {
     const wobble = flow > 0 ? (rand() - 0.5) * 0.14 * flow : 0
     out.push({
       t,

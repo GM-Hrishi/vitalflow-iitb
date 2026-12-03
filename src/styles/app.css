@@ -34,3 +34,36 @@ body { margin: 0; background: var(--bg); }
 .vf-list { border: 1px solid var(--line); border-radius: var(--radius-l); overflow: hidden; background: var(--surface); }
 .vf-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .vf-narrow { max-width: 560px; }
+
+/* Severity colour for text values (always paired with an icon or word elsewhere). */
+.vf-sev-caution { color: var(--caution); }
+.vf-sev-critical { color: var(--critical); }
+
+/* Flow chart */
+.vf-chart { margin: 0; display: flex; flex-direction: column; gap: var(--space-2); min-height: 288px; }
+.vf-chart-state { min-height: 240px; display: flex; flex-direction: column; justify-content: center; }
+.vf-chart-svg { display: block; max-width: 100%; }
+.vf-chart-grid { stroke: var(--line); stroke-width: 1; }
+.vf-chart-text { fill: var(--ink-muted); font: 400 12px/16px var(--font-sans); }
+.vf-chart-halo { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; fill: var(--ink); }
+.vf-chart-band { fill: var(--primary-tint); stroke: var(--primary); stroke-width: 1; stroke-dasharray: 4 3; }
+.vf-chart-line { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.vf-chart-dot { fill: var(--ink); stroke: var(--surface); stroke-width: 2; }
+
+/* Bed detail */
+.vf-detail { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+@container vf (min-width: 1100px) {
+  .vf-detail { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: var(--space-5); }
+}
+.vf-detail-col { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.vf-hero { display: flex; gap: var(--space-4); align-items: center; flex-wrap: wrap; }
+.vf-hero-main { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; flex: 1; }
+.vf-readouts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.vf-subhead { margin: 0; font: var(--text-title-m); font-family: var(--font-display); font-weight: 600; }
+.vf-alarm-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.vf-alarm-list li { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-2) 0; }
+.vf-alarm-list li + li { border-top: 1px solid var(--line); }
+.vf-bp { border: 1px dashed var(--line-strong); border-radius: var(--radius-m); padding: var(--space-2) var(--space-3); }
+.vf-summary { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; }
+/* Last known values from a unit that has gone quiet: dimmed, never styled as live. */
+.vf-stale .vf-num-xl, .vf-stale .vf-num-l, .vf-stale .vf-num-m, .vf-stale .vf-vital-val { color: var(--ink-muted); }
