@@ -34,3 +34,18 @@ export function formatValue(value, digits = 0) {
 
 /** Words for the infusion state. */
 export const INFUSION_WORD = { idle: 'Not started', running: 'Running', paused: 'Paused', done: 'Done' }
+
+/**
+ * When something happened, in plain words: "21:40" today, "Yesterday 21:40", else "3 Dec 21:40".
+ * "~" in front means the unit's clock was only an estimate (approxTime).
+ */
+export function formatWhen(epochMs, approx = false, nowMs = Date.now()) {
+  if (!Number.isFinite(epochMs) || epochMs <= 0) return '—'
+  const d = new Date(epochMs)
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const diffDays = Math.round((day(new Date(nowMs)) - day(d)) / 86_400_000)
+  const clock = formatClock(epochMs, approx)
+  if (diffDays === 0) return clock
+  if (diffDays === 1) return `Yesterday ${clock}`
+  return `${d.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${clock}`
+}

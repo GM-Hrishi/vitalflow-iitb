@@ -129,3 +129,7 @@ Branch `finale/web` (worktree vitalflow-iitb-web). Plan: `docs/WEB_PLAN.md`. No 
 - Write layer: `control.js` (validation, payload builders, writer limited to control/<bed>/{infusion,cfg,vitalsOn,bpOn,bpCal}), `writes.js` (status store), `formSync.js`, `controlClient.js` (the only code that calls set()).
 - Decisions for the firmware agent to know: `bpCal.at` is sent as the server timestamp (the moment the nurse saves, so the browser clock cannot trip the `<= now` rule); `Save numbers` on a finished (`done`) course sends state `paused` and lets the unit finish or reopen it from the numbers; web never sends `done`.
 - Verified: `npm test` 72 pass; build; in headless Chrome (demo mode): Sent then Applied by unit, buttons off while waiting, conflict notice and Use unit value, validation messages and disabled Save, no console errors. NOT verified: any write to a real database (rules, serverTimestamp acceptance, real unit apply timing).
+
+### Web Phase 5 (2026-12-03 IST) - web agent, done
+- Events page: all beds merged newest first, filter by bed and type, table from 720 px and cards on phones, approximate times shown with ~ plus an "Approximate time" tag on phones, no threshold numbers (the unit owns them), skeleton while connecting.
+- Verified: `npm test` 74 pass; demo events rendered at 360 and 1280; bed and type filters work; the "No events match this filter" empty state was seen. NOT seen: the "No unusual flow events" variant (no events at all), because demo mode always has events. Nothing verified against real events.
