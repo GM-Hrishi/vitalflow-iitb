@@ -14,6 +14,12 @@ Every phase below was verified **only** with PC tests and a compile (2026-12-03)
 
 Your real `secrets.h` is git-ignored, so it stays in `firmware/vitalflow_v4/` across checkouts. For Phases 3-6 it needs the new format (`SECRETS_HAS_WIFI_NETS`, `WIFI_NETS`, `DATABASE_URL`; see `secrets.example.h`). For the Phase 3 tests, list at least two networks, for example the ward router and a phone hotspot.
 
+**First copy this checklist out of the repo**: checking out an older commit removes `docs/BOARD_TEST.md` from the folder.
+
+```
+git show finale/firmware:docs/BOARD_TEST.md > ../BOARD_TEST.md
+```
+
 In Git Bash, from the repo root (the working tree must be clean):
 
 ```
