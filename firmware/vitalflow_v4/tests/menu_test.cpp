@@ -22,6 +22,7 @@ struct Sim {
   Infusion inf;
   bool opened = false, closed = false, timedOut = false, factoryReset = false;
   int saves = 0, infSaves = 0, runs = 0, doses = 0, resets = 0;
+  int wifiOpens = 0, wifiRescans = 0, wifiPick = -1;
   ConfigField savedField = CF_RX;
   uint16_t savedValue = 0;
 
@@ -44,6 +45,9 @@ struct Sim {
       if (out.infAction == INF_ACT_DOSE) { doses++; inf.doseDone(now); }
       if (out.infAction == INF_ACT_RESET) { resets++; inf.reset(); }
       if (out.infSave) { infSaves++; inf.setField(out.infField, out.infValue, now); }
+      if (out.wifiOpened) wifiOpens++;
+      if (out.wifiRescan) wifiRescans++;
+      if (out.wifiPick >= 0) wifiPick = out.wifiPick;
     }
   }
   void idle(uint32_t ms) { run(ms, false, false, false); }
@@ -241,7 +245,7 @@ int main() {
   {
     Sim s;
     s.open();
-    for (uint8_t item : {ITEM_WIFI, ITEM_VITALS, ITEM_BP, ITEM_EVENTS}) {
+    for (uint8_t item : {ITEM_VITALS, ITEM_BP, ITEM_EVENTS}) {
       while (s.menu.selected != item) s.clickDown();
       s.clickSelect();
       bool opened = s.menu.screen == MENU_INFO;
@@ -251,6 +255,33 @@ int main() {
     s.clickSelect();
     s.longSelect();
     check("long SELECT leaves an info screen", s.menu.screen == MENU_LIST);
+  }
+  // ---- Wi-Fi screen (Phase 3)
+  {
+    Sim s;
+    s.open();
+    while (s.menu.selected != ITEM_WIFI) s.clickDown();
+    s.clickSelect();
+    check("Wi-Fi opens its screen and asks for a scan", s.menu.screen == MENU_WIFI && s.wifiOpens == 1 && s.menu.wifiRow == 0);
+    s.clickSelect();
+    check("with no networks the only row is Scan again", s.wifiRescans == 1 && s.wifiPick == -1);
+    s.menu.wifiRows = 9;  // a scan finished with 9 networks
+    for (int i = 0; i < 6; i++) s.clickDown();
+    check("Wi-Fi list scrolls after 6 rows", s.menu.wifiRow == 6 && s.menu.wifiTop == 1);
+    s.clickSelect();
+    check("OK on a network picks it", s.wifiPick == 6 && s.menu.screen == MENU_WIFI);
+    s.clickDown();
+    s.clickDown();
+    s.clickDown();
+    check("Scan again is the last row", s.menu.wifiRow == 9);
+    s.clickDown();
+    check("DOWN from Scan again wraps to the first network", s.menu.wifiRow == 0 && s.menu.wifiTop == 0);
+    s.clickUp();
+    s.menu.wifiRows = 2;  // a rescan found fewer networks
+    s.clickSelect();
+    check("a shorter list clamps the selection to Scan again", s.menu.wifiRow == 2 && s.wifiRescans == 2);
+    s.longSelect();
+    check("long SELECT leaves the Wi-Fi screen", s.menu.screen == MENU_LIST && s.menu.selected == ITEM_WIFI);
   }
   // ---- Infusion screen
   {

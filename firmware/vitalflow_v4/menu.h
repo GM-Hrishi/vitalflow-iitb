@@ -23,6 +23,7 @@ const uint32_t MENU_TIMEOUT_MS = 30000;
 const uint32_t MENU_REPEAT_DELAY_MS = 500;
 const uint32_t MENU_REPEAT_EVERY_MS = 150;
 const uint8_t MENU_VISIBLE_ROWS = 8;
+const uint8_t WIFI_VISIBLE_ROWS = 6;  // under two status lines
 
 enum MenuScreen : uint8_t {
   MENU_CLOSED,
@@ -33,7 +34,8 @@ enum MenuScreen : uint8_t {
   MENU_INFUSION,       // the Infusion screen (rows below)
   MENU_INF_EDIT,       // editing one Infusion value
   MENU_CONFIRM_RESET,  // "Reset infusion course?"
-  MENU_INFO            // Wi-Fi, Vitals, BP estimate, Events: read-only for now
+  MENU_INFO,           // Vitals, BP estimate, Events: read-only for now
+  MENU_WIFI            // scanned networks, then "Scan again"
 };
 
 enum MenuItem : uint8_t {
@@ -169,6 +171,9 @@ struct MenuOutput {
   bool infSave = false;       // the user confirmed a changed Infusion value
   InfField infField = IF_DOSE_ML;
   uint16_t infValue = 0;
+  bool wifiOpened = false;    // the Wi-Fi screen opened: start a scan
+  int8_t wifiPick = -1;       // the user picked this network row
+  bool wifiRescan = false;    // the user picked "Scan again"
 };
 
 struct MenuEngine {
@@ -177,6 +182,9 @@ struct MenuEngine {
   uint8_t selected = 0;
   uint8_t top = 0;            // first visible list row
   uint8_t infRow = 0;         // selected row on the Infusion screen
+  uint8_t wifiRows = 0;       // networks on the Wi-Fi screen; set by the sketch before tick()
+  uint8_t wifiRow = 0;        // selected row; wifiRows = "Scan again"
+  uint8_t wifiTop = 0;
   uint16_t editValue = 0;
   ConfigField editField = CF_RX;
   InfField editInfField = IF_DOSE_ML;
@@ -246,6 +254,7 @@ struct MenuEngine {
         }
         break;
       case MENU_INFUSION: tickInfusion(selShort, course, out); break;
+      case MENU_WIFI: tickWifi(selShort, out); break;
       case MENU_INF_EDIT: tickInfEdit(now, selShort, course, out); break;
       case MENU_CONFIRM_RESET:
         if (up.pressed || down.pressed) {
@@ -300,7 +309,11 @@ struct MenuEngine {
     } else if (selected == ITEM_INFUSION) {
       infRow = INF_ROW_RUN;
       screen = MENU_INFUSION;
-    } else if (selected == ITEM_WIFI || selected == ITEM_VITALS || selected == ITEM_BP || selected == ITEM_EVENTS) {
+    } else if (selected == ITEM_WIFI) {
+      wifiRow = wifiTop = 0;
+      screen = MENU_WIFI;
+      out.wifiOpened = true;
+    } else if (selected == ITEM_VITALS || selected == ITEM_BP || selected == ITEM_EVENTS) {
       screen = MENU_INFO;
     } else if (selected == ITEM_SHOW_IP) {
       screen = MENU_SHOW_IP;
@@ -358,6 +371,24 @@ struct MenuEngine {
     } else {
       showList(out);
     }
+  }
+
+  void tickWifi(bool selShort, MenuOutput &out) {
+    const uint8_t rows = wifiRows + 1;  // the networks, then "Scan again"
+    if (wifiRow >= rows) wifiRow = rows - 1;  // a new scan can shorten the list
+    if (up.pressed) {
+      wifiRow = (wifiRow + rows - 1) % rows;
+      out.changed = true;
+    }
+    if (down.pressed) {
+      wifiRow = (wifiRow + 1) % rows;
+      out.changed = true;
+    }
+    wifiTop = menuScrollTop(wifiTop, wifiRow, rows, WIFI_VISIBLE_ROWS);
+    if (!selShort) return;
+    out.changed = true;
+    if (wifiRow < wifiRows) out.wifiPick = (int8_t)wifiRow;
+    else out.wifiRescan = true;
   }
 
   void tickInfEdit(uint32_t now, bool selShort, const Infusion &course, MenuOutput &out) {

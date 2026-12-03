@@ -13,6 +13,8 @@
  *   menu.h            settings menu (long-press SELECT), drawn in this file
  *   infusion.h        infusion timer, dose volume and dose count (NVS "vfinf"
  *                     via infusion_store.h), Infusion screen, Home footer
+ *   wifi_select.h     Wi-Fi list and choice among the saved networks (netTask
+ *                     scans and connects; last good network in NVS "vfwifi")
  *   local_web.h       read-only bedside page, also reachable by LAN IP
  * With nothing stored in NVS the unit behaves like v3, plus the new screens, page,
  * payload fields and the FLOW STOPPED banner. Open items: FIRMWARE_QUESTIONS.md.
@@ -119,7 +121,7 @@
 #define BTN_SELECT 9
 
 // ================= WiFi / Firebase =================
-struct WifiNet { const char *ssid; const char *password; };  // password "" = open network
+#include "wifi_select.h"  // struct WifiNet, used by secrets.h
 #include "secrets.h"  // WIFI_NETS, DATABASE_URL, DATABASE_SECRET, AP_PASSWORD (git-ignored)
 #ifndef SECRETS_HAS_WIFI_NETS
 // Old secrets.h (one network, no URL): behave exactly as before.
@@ -231,6 +233,9 @@ struct State {
   bool timeSynced;
   int lastHttp;
   char ip[16];           // LAN IP, empty while there is no WiFi
+  char wifiSsid[33];     // joined network, empty while there is no WiFi
+  int rssi;
+  uint32_t cloudOkMs;    // millis() of the last PUT answered 200, 0 = never
   // settings and alarm engine
   Config cfg;
   AlarmSet alarms;
@@ -238,6 +243,18 @@ struct State {
 State g = {};
 bool cfgWarning = false;  // NVS read or write failed: shown small on the TFT
 Infusion inf;             // infusion course: owned by loop() (menu, footer, NVS)
+
+// Wi-Fi (wifi_select.h). netTask owns scanning and connecting; the Wi-Fi screen
+// only sets the requests and reads the list. All of it under LOCK.
+enum WifiScanState : uint8_t { WS_NONE, WS_SCANNING, WS_DONE, WS_FAILED };
+WifiEntry wifiList[WIFI_LIST_MAX];
+uint8_t wifiListN = 0;
+uint8_t wifiScanState = WS_NONE;
+uint32_t wifiListSeq = 0;          // bumps on every new list
+bool wifiScanRequest = false;      // from the Wi-Fi screen
+bool wifiJoinRequest = false;
+WifiEntry wifiJoinEntry;
+char wifiLastGood[33] = "";        // NVS "vfwifi"/"last"; written by loop()
 VitalsBrain brain;                  // owned by vitalsTask after setup()
 volatile uint8_t simMode = SIM_OFF; // serial "sim ..." demo injection
 volatile bool baselineResetRequested = false;
@@ -1021,6 +1038,110 @@ void logSecond() {
   logbook.append(r);
 }
 
+// ---- Wi-Fi connection manager (netTask; boot scan from setup)
+// Copies finished scan results into wifiList. n = WiFi.scanComplete() result.
+void wifiPublishScan(int n) {
+  static WifiEntry raw[40];  // only netTask and setup (before netTask starts) call this
+  uint8_t nRaw = 0;
+  for (int i = 0; i < n && nRaw < 40; i++) {
+    WifiEntry &e = raw[nRaw++];
+    strlcpy(e.ssid, WiFi.SSID(i).c_str(), sizeof(e.ssid));
+    e.rssi = (int16_t)WiFi.RSSI(i);
+    e.secured = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
+    e.saved = -1;
+  }
+  WiFi.scanDelete();
+  WifiEntry list[WIFI_LIST_MAX];
+  uint8_t nList = wifiBuildList(raw, nRaw, WIFI_NETS, WIFI_NETS_COUNT, list);
+  LOCK();
+  memcpy(wifiList, list, sizeof(list));
+  wifiListN = nList;
+  wifiScanState = n >= 0 ? WS_DONE : WS_FAILED;
+  wifiListSeq++;
+  UNLOCK();
+  Serial.printf("WiFi scan: %d networks, %u listed\n", n, nList);
+}
+
+void wifiJoin(const WifiEntry &e, const char *why) {
+  const char *pass = e.saved >= 0 ? WIFI_NETS[e.saved].password : "";
+  Serial.printf("WiFi: joining %s (%s)\n", e.ssid, why);
+  WiFi.disconnect(false, false);
+  WiFi.begin(e.ssid, pass);
+}
+
+// No saved network seen (it may be hidden): try the preferred saved one blindly,
+// as v4 always did with its single network.
+void wifiJoinBlind(const char *prefer) {
+  int8_t i = wifiSavedIndex(prefer, WIFI_NETS, WIFI_NETS_COUNT);
+  if (i < 0) i = 0;
+  Serial.printf("WiFi: no saved network in range, trying %s anyway\n", WIFI_NETS[i].ssid);
+  WiFi.disconnect(false, false);
+  WiFi.begin(WIFI_NETS[i].ssid, WIFI_NETS[i].password);
+}
+
+// After a scan: the network to join on its own. Manual pick, else last good.
+int wifiAutoPick(const char *manual) {
+  char prefer[33];
+  LOCK();
+  strlcpy(prefer, manual[0] ? manual : wifiLastGood, sizeof(prefer));
+  int pick = wifiPickAuto(wifiList, wifiListN, prefer);
+  WifiEntry e = pick >= 0 ? wifiList[pick] : WifiEntry{};
+  UNLOCK();
+  if (pick >= 0) wifiJoin(e, manual[0] ? "manual pick" : "auto");
+  else wifiJoinBlind(prefer);
+  return pick;
+}
+
+// Called every netTask pass. Disconnected: an async scan every 30 s, then the
+// strongest saved network (or the manual pick, which holds until reboot).
+void serviceWifiManager(uint32_t now, bool wifi) {
+  static bool scanning = false, autoScan = false;
+  static uint32_t lastAutoScan = millis();  // setup() just scanned and tried to join
+  static char manual[33] = "";
+
+  bool scanReq, joinReq;
+  WifiEntry join;
+  LOCK();
+  scanReq = wifiScanRequest;
+  joinReq = wifiJoinRequest;
+  join = wifiJoinEntry;
+  wifiScanRequest = wifiJoinRequest = false;
+  UNLOCK();
+
+  if (joinReq) {
+    strlcpy(manual, join.ssid, sizeof(manual));
+    wifiJoin(join, "manual pick");
+    lastAutoScan = now;  // give it 30 s before an auto scan disturbs it
+  }
+  if (!scanning && (scanReq || (!wifi && now - lastAutoScan >= 30000))) {
+    autoScan = !scanReq;
+    lastAutoScan = now;
+    // A connect attempt in progress makes an auto scan fail; a scan the nurse
+    // asked for leaves it alone.
+    if (autoScan) WiFi.disconnect(false, false);
+    int r = WiFi.scanNetworks(true);
+    scanning = r == WIFI_SCAN_RUNNING;
+    LOCK();
+    wifiScanState = scanning ? WS_SCANNING : WS_FAILED;
+    UNLOCK();
+    if (!scanning && autoScan) wifiAutoPick(manual);
+  }
+  if (scanning) {
+    int n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING) return;
+    scanning = false;
+    if (n >= 0) {
+      wifiPublishScan(n);
+    } else {
+      LOCK();
+      wifiScanState = WS_FAILED;
+      UNLOCK();
+      Serial.println("WiFi scan failed.");
+    }
+    if (autoScan && WiFi.status() != WL_CONNECTED) wifiAutoPick(manual);
+  }
+}
+
 void netTask(void *) {
   WiFiClientSecure client;
   client.setInsecure();  // no certificate pinning (hackathon build)
@@ -1030,12 +1151,14 @@ void netTask(void *) {
   String url = String(DATABASE_URL) + "/beds/" + BED_ID + ".json?auth=" + DATABASE_SECRET;
   String histUrl = String(DATABASE_URL) + "/history/" + BED_ID + ".json?auth=" + DATABASE_SECRET;
 
-  uint32_t lastPush = 0, lastReconnect = 0, lastBatchFail = 0, liveFirstUntil = 0;
+  uint32_t lastPush = 0, lastBatchFail = 0, liveFirstUntil = 0;
   float lastPushedGross = -1000;
   bool lastPushedPresent = false;
   int lastLoggedCode = 0, lastLoggedBatch = 0;
   bool anchored = false;
   char ip[16] = "";
+  char ssid[33] = "";
+  int rssi = 0;
   uint32_t lastIpMs = 0;
 
   for (;;) {
@@ -1044,15 +1167,22 @@ void netTask(void *) {
     bool synced = time(nullptr) > 1700000000;
     if (!wifi) {
       ip[0] = 0;
+      ssid[0] = 0;
+      rssi = 0;
     } else if (!ip[0] || now - lastIpMs >= 1000) {
       lastIpMs = now;
       strlcpy(ip, WiFi.localIP().toString().c_str(), sizeof(ip));
+      strlcpy(ssid, WiFi.SSID().c_str(), sizeof(ssid));
+      rssi = WiFi.RSSI();
     }
     LOCK();
     g.wifi = wifi;
     g.timeSynced = synced;
     memcpy(g.ip, ip, sizeof(ip));
+    memcpy(g.wifiSsid, ssid, sizeof(ssid));
+    g.rssi = rssi;
     UNLOCK();
+    serviceWifiManager(now, wifi);
     // First NTP sync of this boot: every record logged so far gets exact time.
     if (synced && !anchored) {
       logbook.anchor((int64_t)epochMs());
@@ -1060,14 +1190,7 @@ void netTask(void *) {
     }
 
     if (!wifi) {
-      // Each STA retry scans channels and briefly disturbs the hotspot, so retry
-      // only every 30 s.
-      if (now - lastReconnect > 30000) {
-        lastReconnect = now;
-        Serial.println("WiFi down, reconnecting...");
-        WiFi.disconnect(false, false);
-        WiFi.begin(WIFI_NETS[0].ssid, WIFI_NETS[0].password);
-      }
+      // serviceWifiManager() rescans every 30 s; each scan briefly disturbs the hotspot.
       vTaskDelay(pdMS_TO_TICKS(250));
       continue;
     }
@@ -1099,6 +1222,7 @@ void netTask(void *) {
       }
       LOCK();
       g.lastHttp = code;
+      if (code == 200) g.cloudOkMs = millis();
       UNLOCK();
       if (code != lastLoggedCode) {
         lastLoggedCode = code;
@@ -1508,6 +1632,136 @@ void drawMenuLine(int y, const String &text, uint16_t color) {
   tft.print(text);
 }
 
+// ---- Wi-Fi screen: two status lines, then WIFI_VISIBLE_ROWS rows
+#define WIFI_ROW_Y (MENU_ROW_Y + 2 * MENU_ROW_H)
+char wifiMsg[2][27];      // a short note shown in the status lines
+uint32_t wifiMsgUntil = 0;
+
+void wifiNote(const char *a, const char *b) {
+  strlcpy(wifiMsg[0], a, sizeof(wifiMsg[0]));
+  strlcpy(wifiMsg[1], b, sizeof(wifiMsg[1]));
+  wifiMsgUntil = millis() + 4000;
+}
+
+void drawWifiStatus(bool force) {
+  static char shownA[32], shownB[32];
+  char a[32], b[32];
+  uint16_t colorA = ST77XX_YELLOW, colorB = COLOR_GREY;
+  tft.setTextSize(1);
+  LOCK();
+  bool wifi = g.wifi, synced = g.timeSynced;
+  uint32_t okMs = g.cloudOkMs;
+  int rssi = g.rssi;
+  char ssid[33];
+  strlcpy(ssid, g.wifiSsid, sizeof(ssid));
+  uint8_t scan = wifiScanState;
+  UNLOCK();
+  if ((int32_t)(millis() - wifiMsgUntil) < 0) {
+    strlcpy(a, wifiMsg[0], sizeof(a));
+    strlcpy(b, wifiMsg[1], sizeof(b));
+    colorB = ST77XX_YELLOW;
+  } else {
+    if (wifi) {
+      snprintf(a, sizeof(a), "WiFi %.14s %ddBm", ssid, rssi);
+      colorA = ST77XX_GREEN;
+    } else {
+      strlcpy(a, scan == WS_SCANNING ? "WiFi: scanning..." : "WiFi: not connected", sizeof(a));
+    }
+    // Cloud OK is separate: a captive portal connects but never answers the PUT.
+    if (!wifi) strlcpy(b, "Cloud: offline", sizeof(b));
+    else if (!synced) strlcpy(b, "Cloud: waiting for time", sizeof(b));
+    else if (okMs && millis() - okMs < 10000) {
+      strlcpy(b, "Cloud OK", sizeof(b));
+      colorB = ST77XX_GREEN;
+    } else {
+      strlcpy(b, "Cloud: no reply", sizeof(b));
+      colorB = ST77XX_ORANGE;
+    }
+  }
+  if (force || strcmp(a, shownA)) {
+    strlcpy(shownA, a, sizeof(shownA));
+    tft.fillRect(0, MENU_ROW_Y, 160, MENU_ROW_H, ST77XX_BLACK);
+    tft.setTextColor(colorA);
+    tft.setCursor(2, MENU_ROW_Y + 1);
+    tft.print(a);
+  }
+  if (force || strcmp(b, shownB)) {
+    strlcpy(shownB, b, sizeof(shownB));
+    tft.fillRect(0, MENU_ROW_Y + MENU_ROW_H, 160, MENU_ROW_H, ST77XX_BLACK);
+    tft.setTextColor(colorB);
+    tft.setCursor(2, MENU_ROW_Y + MENU_ROW_H + 1);
+    tft.print(b);
+  }
+}
+
+// One network: connected mark, name, saved tick, lock, signal bars.
+void drawWifiRow(uint8_t row, const WifiEntry *e, bool connected, uint8_t scanState) {
+  if (row < menu.wifiTop || row >= menu.wifiTop + WIFI_VISIBLE_ROWS) return;
+  bool selected = row == menu.wifiRow;
+  int y = WIFI_ROW_Y + (row - menu.wifiTop) * MENU_ROW_H;
+  uint16_t fg = selected ? ST77XX_BLACK : ST77XX_WHITE;
+  tft.fillRect(0, y, 160, MENU_ROW_H, selected ? ST77XX_CYAN : ST77XX_BLACK);
+  tft.setTextColor(fg);
+  if (!e) {
+    tft.setCursor(2, y + 1);
+    tft.print(scanState == WS_SCANNING ? "Scanning..." : scanState == WS_FAILED ? "Scan again (failed)" : "Scan again");
+    return;
+  }
+  tft.setCursor(2, y + 1);
+  tft.print(connected ? ">" : " ");
+  char name[16];
+  strlcpy(name, e->ssid, sizeof(name));  // 15 characters fit
+  tft.setCursor(10, y + 1);
+  tft.print(name);
+  if (e->saved >= 0) {  // tick
+    tft.drawLine(102, y + 4, 104, y + 6, fg);
+    tft.drawLine(104, y + 6, 108, y + 1, fg);
+  }
+  if (e->secured) {  // lock: shackle over a body
+    tft.drawRect(114, y + 1, 4, 4, fg);
+    tft.fillRect(113, y + 4, 6, 4, fg);
+  }
+  uint8_t bars = wifiBars(e->rssi);
+  for (uint8_t i = 0; i < 4; i++) {
+    int h = 2 + 2 * i;
+    if (i < bars) tft.fillRect(126 + i * 5, y + 8 - h, 3, h, fg);
+    else tft.drawFastHLine(126 + i * 5, y + 7, 3, fg);
+  }
+}
+
+void drawWifiRows() {
+  WifiEntry list[WIFI_LIST_MAX];
+  char ssid[33];
+  LOCK();
+  uint8_t n = wifiListN;
+  memcpy(list, wifiList, sizeof(list));
+  strlcpy(ssid, g.wifiSsid, sizeof(ssid));
+  uint8_t scan = wifiScanState;
+  UNLOCK();
+  tft.setTextSize(1);
+  for (uint8_t r = 0; r < n; r++) drawWifiRow(r, &list[r], ssid[0] && strcmp(ssid, list[r].ssid) == 0, scan);
+  drawWifiRow(n, nullptr, false, scan);
+  int used = (min<int>(n + 1 - menu.wifiTop, WIFI_VISIBLE_ROWS)) * MENU_ROW_H;
+  if (used < WIFI_VISIBLE_ROWS * MENU_ROW_H)
+    tft.fillRect(0, WIFI_ROW_Y + used, 160, WIFI_VISIBLE_ROWS * MENU_ROW_H - used, ST77XX_BLACK);
+}
+
+// The Wi-Fi screen while open: new scan results, status and the scanning row.
+void refreshWifiScreen() {
+  static uint32_t shownSeq = 0;
+  static uint8_t shownScan = WS_NONE;
+  LOCK();
+  uint32_t seq = wifiListSeq;
+  uint8_t scan = wifiScanState;
+  UNLOCK();
+  drawWifiStatus(false);
+  if (seq != shownSeq || scan != shownScan) {
+    shownSeq = seq;
+    shownScan = scan;
+    drawWifiRows();
+  }
+}
+
 void drawMenu(const Config &live, const char *ip, bool forceAll) {
   static MenuScreen lastScreen = MENU_CLOSED;
   static uint8_t lastSelected = 0, lastTop = 0, lastInfRow = 0;
@@ -1545,12 +1799,7 @@ void drawMenu(const Config &live, const char *ip, bool forceAll) {
     drawMenuLine(72, "OK to confirm", COLOR_GREY);
   } else if (menu.screen == MENU_INFO) {
     drawMenuTitle(MENU_LABELS[menu.selected], "OK=back");
-    if (menu.selected == ITEM_WIFI) {
-      drawMenuLine(16, ip[0] ? "Connected" : "Not connected", ip[0] ? ST77XX_GREEN : ST77XX_YELLOW);
-      if (ip[0]) drawMenuLine(26, String("IP ") + ip, ST77XX_WHITE);
-      drawMenuLine(42, String("Saved networks: ") + WIFI_NETS_COUNT, COLOR_GREY);
-      drawMenuLine(52, "Network list: next update", COLOR_GREY);
-    } else if (menu.selected == ITEM_VITALS) {
+    if (menu.selected == ITEM_VITALS) {
       drawMenuLine(16, "Pulse oximeter: on", ST77XX_WHITE);
       drawMenuLine(28, "On/off switch: next", COLOR_GREY);
       drawMenuLine(38, "update", COLOR_GREY);
@@ -1564,6 +1813,14 @@ void drawMenu(const Config &live, const char *ip, bool forceAll) {
       drawMenuLine(16, "Unusual flow events:", ST77XX_WHITE);
       drawMenuLine(28, "none recorded", COLOR_GREY);
     }
+  } else if (menu.screen == MENU_WIFI) {
+    if (lastScreen != MENU_WIFI || forceAll) {
+      drawMenuTitle("Wi-Fi", "hold OK=back");
+      drawWifiStatus(true);
+    } else {
+      drawWifiStatus(false);
+    }
+    drawWifiRows();
   } else if (menu.screen == MENU_SHOW_IP) {
     drawMenuTitle("Network", "OK=back");
     drawMenuLine(16, "LAN IP", COLOR_GREY);
@@ -1618,6 +1875,28 @@ uint64_t epochNowOrZero() {
   return synced ? epochMs() : 0;
 }
 
+// The network that last worked, tried first after a reboot. Written only on a change.
+void serviceWifiMemory() {
+  static uint32_t last = 0;
+  if (millis() - last < 2000) return;
+  last = millis();
+  char ssid[33];
+  LOCK();
+  strlcpy(ssid, g.wifiSsid, sizeof(ssid));
+  bool changed = ssid[0] && strcmp(ssid, wifiLastGood) != 0;
+  UNLOCK();
+  if (!changed) return;
+  Preferences p;
+  if (p.begin("vfwifi", false)) {
+    p.putString("last", ssid);
+    p.end();
+  }
+  LOCK();
+  strlcpy(wifiLastGood, ssid, sizeof(wifiLastGood));
+  UNLOCK();
+  Serial.printf("WiFi: last good network is now %s\n", ssid);
+}
+
 // Saves on every change and every 30 s while running; fills startedAt at NTP sync.
 void serviceInfusion() {
   uint64_t epoch = inf.startedAtPending ? epochNowOrZero() : 0;
@@ -1636,6 +1915,9 @@ void serviceMenu() {
   UNLOCK();
 
   MenuOutput out;
+  LOCK();
+  menu.wifiRows = wifiListN;
+  UNLOCK();
   menu.tick(millis(), digitalRead(BTN_UP) == LOW, digitalRead(BTN_DOWN) == LOW, digitalRead(BTN_SELECT) == LOW, live, out,
             &inf);
 
@@ -1645,6 +1927,33 @@ void serviceMenu() {
   else if (out.infAction == INF_ACT_RESET) inf.reset();
   if (out.infSave && !inf.setField(out.infField, out.infValue, millis()))
     Serial.printf("Infusion edit rejected: field %u value %u\n", out.infField, out.infValue);
+
+  // Wi-Fi screen requests; netTask does the work.
+  if (out.wifiOpened || out.wifiRescan) {
+    LOCK();
+    wifiScanRequest = true;
+    wifiScanState = WS_SCANNING;
+    UNLOCK();
+  }
+  if (out.wifiPick >= 0) {
+    LOCK();
+    WifiEntry e = out.wifiPick < wifiListN ? wifiList[out.wifiPick] : WifiEntry{};
+    bool ok = e.ssid[0] && wifiCanJoin(e);
+    if (ok) {
+      wifiJoinEntry = e;
+      wifiJoinRequest = true;
+    }
+    UNLOCK();
+    if (!e.ssid[0]) {
+      // the list changed under the cursor: nothing to do
+    } else if (ok) {
+      char line[27];
+      snprintf(line, sizeof(line), "%.21s...", e.ssid);
+      wifiNote("Joining", line);
+    } else {
+      wifiNote("Not saved - add in", "secrets.h and reflash");
+    }
+  }
 
   // A rejected or failed edit keeps the previous setting, so the alarms always run
   // on valid limits.
@@ -1683,6 +1992,8 @@ void serviceMenu() {
     drawMenu(live, ip, false);
   } else if (menu.screen == MENU_INFUSION || menu.screen == MENU_INF_EDIT) {
     drawInfStatus(false);  // the running timer; redraws only when the text changes
+  } else if (menu.screen == MENU_WIFI) {
+    refreshWifiScreen();
   }
 }
 
@@ -1690,7 +2001,7 @@ void serviceMenu() {
 // Setup / loop
 // =====================================================================
 void setupWiFiAndTime() {
-  showBootStatus("WiFi", String("Connecting to ") + WIFI_NETS[0].ssid + "...");
+  showBootStatus("WiFi", "Looking for saved networks...");
   // Hospital WiFi (station) plus the bedside hotspot (access point).
   WiFi.mode(WIFI_AP_STA);
   String apSsid = String("DripTrace-") + BED_ID;
@@ -1699,9 +2010,20 @@ void setupWiFiAndTime() {
   } else {
     Serial.println("Hotspot failed to start (AP_PASSWORD needs 8+ characters).");
   }
-  WiFi.begin(WIFI_NETS[0].ssid, WIFI_NETS[0].password);
+  // 15 s at most, scan included. No saved network in range: no waiting at all,
+  // straight to Home; netTask rescans every 30 s.
   uint32_t t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(250);
+  wifiPublishScan(WiFi.scanNetworks(false));
+  char prefer[33];
+  strlcpy(prefer, wifiLastGood, sizeof(prefer));
+  int pick = wifiPickAuto(wifiList, wifiListN, prefer);
+  if (pick >= 0) {
+    showBootStatus("WiFi", String("Connecting to ") + wifiList[pick].ssid + "...");
+    wifiJoin(wifiList[pick], "boot");
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(250);
+  } else {
+    wifiJoinBlind(prefer);  // a hidden network can still join in the background
+  }
   if (WiFi.status() == WL_CONNECTED) {
     Serial.printf("WiFi connected, IP %s, RSSI %d\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
     showBootStatus("WiFi", "Connected", ST77XX_GREEN);
@@ -1766,6 +2088,14 @@ void setup() {
   setupLoadCell();
   showBootStatus("Storage", "Mounting offline log...");
   logbook.begin();
+  {
+    Preferences p;
+    if (p.begin("vfwifi", true)) {
+      p.getString("last", wifiLastGood, sizeof(wifiLastGood));
+      p.end();
+    }
+    Serial.printf("WiFi: %u saved network(s), last good '%s'\n", WIFI_NETS_COUNT, wifiLastGood);
+  }
   setupWiFiAndTime();
 
   Serial.println("Rhythm model self-test:");
@@ -1845,6 +2175,7 @@ void loop() {
   serviceAlarmEngine();
   serviceMenu();
   serviceInfusion();
+  serviceWifiMemory();
   updateDisplayAndAlarms();
   serviceSerial();
   logSecond();

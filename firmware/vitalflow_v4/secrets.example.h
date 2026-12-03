@@ -3,7 +3,8 @@
 // Marks this format. Without it the sketch treats secrets.h as the old one-network
 // format (WIFI_SSID / WIFI_PASSWORD) and uses its built-in DATABASE_URL.
 #define SECRETS_HAS_WIFI_NETS 1
-// Saved Wi-Fi networks, up to 6. The unit joins the strongest one in range.
+// Saved Wi-Fi networks, up to 6. The unit joins the last one that worked if it is
+// in range, else the strongest saved one.
 // An empty password means an open network. WPA2-Enterprise is not supported.
 const WifiNet WIFI_NETS[] = {
   {"your-ssid", "your-password"},

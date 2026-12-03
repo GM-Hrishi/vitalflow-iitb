@@ -10,8 +10,8 @@ Resume from the last line marked DONE. Update after each completed step.
 ## Firmware (branch finale/firmware; amendments in AGENT_BOARD.md 2026-12-03 13:24 IST are binding)
 - DONE Step 0 baseline 2026-12-03 (no commit; base c8d9137): menu_test 29/0, rules_test 55/0, compile OK 1,186,211 B / 56,300 B. Waiting for owner "go".
 - DONE Phase 1 contract and secrets 2026-12-03, commit b867d56.
-- DONE Phase 2 infusion timer, dose fields, TFT screens 2026-12-03 (PC tests + compile; commit hash added below). WAITING for owner "board test passed".
-- TODO Phase 3 Wi-Fi list with saved networks.
+- DONE Phase 2 infusion timer, dose fields, TFT screens 2026-12-03 (PC tests + compile), commit 43aa76c. Board test deferred (amendment 5 revised): see docs/BOARD_TEST.md.
+- DONE Phase 3 Wi-Fi list with saved networks 2026-12-03 (PC tests + compile, not on board). Commit: next line after it is made.
 - TODO Phase 4 two-way sync. STOP for board test.
 - TODO Phase 5 vitals toggle.
 - TODO Phase 6 unusual flow events.
