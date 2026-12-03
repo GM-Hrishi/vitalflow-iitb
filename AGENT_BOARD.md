@@ -120,3 +120,15 @@ No hardware tonight: no board-test stops after Phase 2 or 4. Run Phases 3, 4, 5,
 - Verified: flow_events_test 31/0 incl. through the real estimator: 300 and 60 mL/hr with 11 g p-p wander (sine, 60 s) + +/-1 g noise for 20 min -> no stall; 60 mL/hr noise only from hanging -> no stall (first flow reading 28 s after hanging); real stop at 300 mL/hr, noise only -> one stall 461 s after the stop (estimator window lag ~280 s + 180 s hold). INFO (reported, not asserted): real stop with 11 g p-p wander is NOT detected in 15 min (wander reads as flow; the FLOW STOPPED alarm shares this limit); 40 mL/hr noise only gives 1 false stall in 20 min. menu 83/0, others unchanged; compile OK both secrets variants (1,219,083 B / 1,219,087 B).
 - Honest note on rule 7: the stall-through-estimator check failed three runs before passing: (1) my first bound ignored the estimator's window lag (test fix), (2) a noise blip re-armed the episode and logged a second stall (real defect: added the 30 s clear debounce), (3) off-by-one sample count in the new debounce test (test fix).
 - Board-only: real HX711 wander vs the stalled rule, jump on a real bump vs a real bottle change, sound, FFat file, upload.
+
+### Handoff (2026-12-03 IST) - firmware agent, stopped after Phase 6 as instructed
+- Phase commits on finale/firmware (not pushed): 2 `43aa76c`, 3 `a5cc570`, 4 `b16c7a4`, 5 `0d0a988`, 6 `53d60c5`. Phase 7 (BP) not started.
+- docs/BOARD_TEST.md: numbered board checklist per phase in flash order 2, 3, 4, 5, 6, with button steps, serial commands and curl/console data for Phase 4/5 (delete `control/bed-01` before flashing Phase 4).
+- **Nothing has run on the board. Nothing in Phase 4 has touched real Firebase.**
+- Open / risks for the owner:
+  1. Phase 6 moved the flow estimator (verbatim, diff checked); check flow readings first after flashing Phase 6.
+  2. Stalled is slow after a real stop (~7.5 min at 300 mL/hr) and may not fire at all under 11 g p-p wander; 40 mL/hr gave one false stall in a 20 min PC run. Tunables: FE_STALL_HOLD_MS, FE_STALL_CLEAR_MS (flow_events.h).
+  3. Fresh units have zero sync stamps, so an existing control/<bed> entry wins on first poll (by design; documented).
+  4. Still open from earlier: FIRMWARE_QUESTIONS.md missing; Firebase project choice; database rules not deployed.
+- Next: owner board test (docs/BOARD_TEST.md). Freeze Sat 5 Dec 2026 12:00 IST; anything failing then gets switched off.
+- Per-commit check (clean `git worktree` checkout of each commit, secrets.example.h as secrets.h): `43aa76c` PC tests pass and compile OK (1,191,863 B); `a5cc570` PC tests pass, compile **not finished**: Claude Code stopped the job because the PC ran low on memory. `b16c7a4`, `0d0a988`, `53d60c5` not checked this way. Each of them did compile in the main tree right before its commit, with exactly the files that were committed. If a checkout fails to build, report the commit.
