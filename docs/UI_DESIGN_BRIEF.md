@@ -16,7 +16,7 @@ Users: (1) a nurse on a phone, one-handed, glancing mid-shift; (2) a ward in-cha
 7. Local page: the unit also serves one tiny page from its own hotspot with no internet. Design a very light single screen (no web fonts, no CDN, no images, under 10 KB of CSS and JS).
 8. States everywhere: loading skeleton, empty, error, offline, "syncing N readings", and "updated from device 12 s ago" or "updated from web". Edits follow last-write-wins; if a change arrives while someone is editing, show it without wiping their input.
 
-## Part B - The unit's TFT (128 x 160 px portrait, RGB565, built-in 5x7 pixel font at size 1 or 2, no gradients, no images)
+## Part B - The unit's TFT (160 x 128 px landscape, 26 characters per line at font size 1, RGB565, built-in 5x7 pixel font at size 1 or 2, no gradients, no images)
 Design at x3 scale: Home (bottle level, flow versus prescribed, HR, SpO2, infusion timer, Wi-Fi icon, alarm banner); menu list (7 to 8 rows); value edit; Wi-Fi list like a phone (signal bars, lock icon, tick on saved networks); Infusion (Start/Pause, elapsed, dose, doses done of total); Events (unusual flow); alarm banner states. Controls are Up, Down, OK; long OK is Back. Show which button does what on each screen.
 
 ## Data you may use (do not invent other fields)
