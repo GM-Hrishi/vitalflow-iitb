@@ -6,3 +6,66 @@ Read this first. Append a block per session: timestamp (IST), agent, what finish
 - Repo seeded from committed HEAD of branch r2-cleanup of the earlier VitalFlow repo (13 uncommitted changes there were not copied). No history carried over.
 - Open: UI design pending (separate design chat). Firmware and dashboard feature prompts not run yet.
 - Open: decide whether to keep Firebase project vitalflow-r2-demo or create a new one. Do not deploy database rules until the owner says so.
+
+## 2026-12-03 13:24 IST - firmware agent (Claude Code), Phase 0
+Prompt: `docs/prompts/FIRMWARE_PROMPT.md` (with the owner's amendments below). Branch `finale/firmware`. Commit messages carry no attribution; no push, no deploy, no flashing.
+
+### Findings (read-only)
+1. PC tests live in `firmware/vitalflow_v4/tests/` (menu_test.cpp, rules_test.cpp, rules_cases.json), not top-level `tests/`. New tests go there.
+2. The TFT is landscape 160x128 (`setRotation(3)`), not portrait: 26 chars per line. Menu rows y 12..85 at 9 px = 8 visible rows; banner y 92..126 stays live under the menu.
+3. The live PUT runs every 300 ms (`PUSH_INTERVAL_MS`) plus at once on a >3 g change, not 1 Hz. Kept as is. netTask pushes nothing until NTP has synced.
+4. "Long OK = Back" is not implemented in menu.h yet (long press only opens the menu).
+5. `DATABASE_URL` is hard-coded in the .ino; `WIFI_SSID`/`WIFI_PASSWORD` are used in netTask and setupWiFiAndTime. local_web.h depends on `LIVE_JSON_CAP` and `buildLiveJson()`.
+6. Before NTP `epochMs()` is uptime-based. `OfflineLog::anchor()`/`bootEpoch()` give exact or estimated epochs.
+7. Device writes use DATABASE_SECRET, which bypasses RTDB rules; the new validators bind only web (auth) writes.
+8. `FIRMWARE_QUESTIONS.md` is referenced in rules.h and the .ino but is not in this repo. Not fixed (out of scope).
+
+### Owner decisions
+- Web may set infusion `state`, `doseVolumeMl`, `dosesTotal`, `dosesDone`. `elapsedSec`/`startedAt` are device-owned; web `state:"idle"` (Reset) zeroes elapsed.
+- Dose +1 reaching `dosesTotal` sets `state=done` and freezes the timer. Reset starts a new course.
+- Home footer shows `T hh:mm:ss  D n/m` instead of the IP; IP stays in Show IP and the NO WIFI banner.
+
+### Assumptions (approved)
+- A1 secrets.example.h defines `SECRETS_HAS_WIFI_NETS`, `DATABASE_URL`, `WIFI_NETS[]`, `WIFI_NETS_COUNT`. Without the macro the sketch falls back to today's URL and `{{WIFI_SSID, WIFI_PASSWORD}}`.
+- A2 Device edits store millis + boot id; `updatedAt = epochAtBoot + millis` once synced; pre-NTP edits are restamped at sync (bootEpoch estimate for an earlier unsynced boot).
+- A3 `rev` per sub-object; device bumps it on local change; web writes mirrored rev + 1; ties on updatedAt -> higher rev, then device wins.
+- A4 Web cfg goes through `configSet()` validation, then `configSaveField()`.
+- A5 Elapsed = total course time; after reboot restored as paused with "Press Start"; `startedAt` = first Start of the course or 0.
+- A6 Boot: see amendment 4.
+- A7 Events file `/ffat/dt_events.bin`, fixed records, NVS upload index (offline_log.h pattern). Band check: see amendment 3.
+- A8 New headers (infusion.h, wifi_select.h, sync_merge.h, flow_events.h) are pure; NVS/WiFi glue in the .ino or thin `*_store.h`.
+- A9 `LIVE_JSON_CAP` 1024 -> 1536; `buildLiveJson` clamps `len` after every append.
+- A10 One owner per state: netTask owns all WiFi scan/connect and HTTP, parses control sub-objects into a mutex-guarded inbox; loop() owns menu, infusion and NVS writes and applies the inbox (holds while an edit screen is open). The Wi-Fi screen only sets request flags and reads results.
+- Menu order (keeps existing menu_test unchanged): Rate, Tolerance, Low volume, Bottle, Infusion, Wi-Fi, Vitals, BP estimate (exp), Events, Show IP, Factory defaults, Exit; 8 visible rows, scrolling.
+- Press model: short OK fires on release (< 1.5 s); long OK fires at 1.5 s while held = Back, discarding an edit; a press already used as a long press never fires on release.
+- control/<bed> parser matches braces per sub-object before reading `updatedAt`/`rev`; PC-tested with missing and null sub-objects.
+- Secrets: in-repo compile uses the owner's secrets.h untouched (never opened); the new format is compiled from a scratchpad copy with secrets.example.h as secrets.h.
+
+### Owner amendments (binding)
+1. Phase 6 stalled: no raw "<1 g in 180 s" test. Use the existing regression flow estimate (FLOW_WINDOW_S) and the flow-stopped threshold: stalled = infusion running, bottle present and not empty, estimated flow below the stopped threshold for the hold time (`// TUNE on rig`). Tests: 11 g p-p wander with real flow -> no stall; real stop -> stall.
+2. Phase 6 jump: never fire on a bottle-present change (hung, lifted, removed, swapped); re-arm after the bottle is stable for 10 s. Tests: bottle swap -> no jump; bump with bottle present -> jump.
+3. rules.h stays byte-identical. The fast/slow band ratio lives in flow_events.h with a comment pointing to rules.h. Confirm rules_test passes unchanged and `git diff` shows no rules.h change.
+4. Boot: no slower than today to reach Home and start sensors when no saved network is in range. 15 s total limit including the scan; no saved network found -> skip the connect wait, go to Home, background scan every 30 s. Fully usable with no Wi-Fi.
+5. Board-test stops after Phase 2 and after Phase 4: list exact button steps and serial commands, wait for "board test passed". Phases 3 and 4 never run back to back past that stop. 5, 6, 7 may follow each other once Phase 4 passed on the board.
+6. Phase 7: `ENABLE_BP_ESTIMATE` stays 0 until Phases 2-6 pass. Post the model here and stop for OK. Label it a trend indicator in comments and on screen.
+7. Priority if time runs short: 2, then 3+4, then 5, then 6, then 7. Freeze Sat 5 Dec 2026 12:00 IST; anything not passing by then is switched off. Report remaining plan at every stop.
+8. All other plan decisions stand (A1-A5, A8-A10, the three answers, menu order, press model, LIVE_JSON_CAP 1536, per-sub-object parser, buildLiveJson clamp).
+
+### Plan and stops
+Step 0 baseline (stop for "go") -> Phase 1 -> Phase 2 (board-test stop) -> Phase 3 -> Phase 4 (board-test stop) -> Phase 5 -> Phase 6 -> Phase 7 (stop for BP model OK). Full plan: the owner's prompt plus this block.
+
+### Step 0 baseline (2026-12-03 13:30 IST) - done, waiting for owner "go"
+- Branch `finale/firmware` created from main 62e6dad. Board/progress edits are uncommitted; they go in with the Phase 1 commit.
+- menu_test: 29 passed, 0 failed. rules_test: 55 passed, 0 failed. g++ 14.2.0 (MinGW-w64), -std=c++17 -Wall -Wextra, no warnings; binaries built in the session scratchpad, not in the repo.
+- Compile (arduino-cli 1.5.1, FQBN + config file): OK. Sketch 1,186,211 B (37 % of 3,145,728); globals 56,300 B (17 %), 271,380 B free.
+- Open: FIRMWARE_QUESTIONS.md missing; Firebase project choice (AGENT_BOARD setup note) still open. No blockers.
+
+### Phase 1 (2026-12-03 13:35 IST) - firmware agent, done
+- docs/CONTRACT.md: beds/<bed> additions (infusion, vitalsOn, bpOn, bpEst, wifiSsid, rssi, signal "off"), control/<bed> (infusion, cfg, vitalsOn, bpOn, bpCal), events/<bed>, conflict rule, offline behaviour, Wi-Fi/hotspot notes. Web reads this.
+- secrets.example.h: `SECRETS_HAS_WIFI_NETS`, `WIFI_NETS[]` (<= 6, static_assert), `DATABASE_URL`. The sketch defines `struct WifiNet` before the include; without the marker it falls back to today's URL and `{{WIFI_SSID, WIFI_PASSWORD}}`. WiFi.begin uses `WIFI_NETS[0]` until Phase 3's connection manager.
+- firebase/database.rules.json (NOT deployed): validators as listed; control/$bedId read/write `auth != null`; events/$bedId device-write like history.
+- Contract choices made in Phase 1 (within the approved plan): `rev` only on infusion (other sub-objects: tie keeps the device copy); control infusion state accepts idle|running|paused (`done` device-only); control `updatedAt <= now` (the rules reference documents `<= now`; exact `== now` for ServerValue.TIMESTAMP is unverified, so not used); bpEst/bpCal mmHg ranges sys 60-250/dia 30-150 (est), sys 70-250 > dia 40-150 (cuff); rssi -127..0.
+- Verified: menu_test 29/0, rules_test 55/0; compile OK with the in-repo secrets.h (1,186,223 B) and with a scratchpad copy using secrets.example.h (1,186,199 B); rules JSON parses.
+- Board-only: nothing new to see on the TFT; with the new secrets.h format, boot should join WIFI_NETS[0] exactly as before.
+- Owner action: to use the new format, add the marker, WIFI_NETS and DATABASE_URL to your real secrets.h (see secrets.example.h). The old format keeps working.
+- Open: as before (FIRMWARE_QUESTIONS.md missing, Firebase project choice). Next: Phase 2, waiting for owner instruction.

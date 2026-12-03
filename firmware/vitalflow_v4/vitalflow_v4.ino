@@ -116,8 +116,15 @@
 #define BTN_SELECT 9
 
 // ================= WiFi / Firebase =================
-#include "secrets.h"  // WIFI_SSID, WIFI_PASSWORD, DATABASE_SECRET, AP_PASSWORD (git-ignored)
+struct WifiNet { const char *ssid; const char *password; };  // password "" = open network
+#include "secrets.h"  // WIFI_NETS, DATABASE_URL, DATABASE_SECRET, AP_PASSWORD (git-ignored)
+#ifndef SECRETS_HAS_WIFI_NETS
+// Old secrets.h (one network, no URL): behave exactly as before.
 const char *DATABASE_URL = "https://driptrace-hackathon-default-rtdb.asia-southeast1.firebasedatabase.app";
+const WifiNet WIFI_NETS[] = {{WIFI_SSID, WIFI_PASSWORD}};
+#endif
+const uint8_t WIFI_NETS_COUNT = sizeof(WIFI_NETS) / sizeof(WIFI_NETS[0]);
+static_assert(sizeof(WIFI_NETS) / sizeof(WIFI_NETS[0]) <= 6, "secrets.h: at most 6 saved networks");
 const char *BED_ID = "bed-01";
 
 // Pushes go back-to-back over one kept-alive TLS connection, at most this often.
@@ -1055,7 +1062,7 @@ void netTask(void *) {
         lastReconnect = now;
         Serial.println("WiFi down, reconnecting...");
         WiFi.disconnect(false, false);
-        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+        WiFi.begin(WIFI_NETS[0].ssid, WIFI_NETS[0].password);
       }
       vTaskDelay(pdMS_TO_TICKS(250));
       continue;
@@ -1520,7 +1527,7 @@ void serviceMenu() {
 // Setup / loop
 // =====================================================================
 void setupWiFiAndTime() {
-  showBootStatus("WiFi", String("Connecting to ") + WIFI_SSID + "...");
+  showBootStatus("WiFi", String("Connecting to ") + WIFI_NETS[0].ssid + "...");
   // Hospital WiFi (station) plus the bedside hotspot (access point).
   WiFi.mode(WIFI_AP_STA);
   String apSsid = String("DripTrace-") + BED_ID;
@@ -1529,7 +1536,7 @@ void setupWiFiAndTime() {
   } else {
     Serial.println("Hotspot failed to start (AP_PASSWORD needs 8+ characters).");
   }
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  WiFi.begin(WIFI_NETS[0].ssid, WIFI_NETS[0].password);
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(250);
   if (WiFi.status() == WL_CONNECTED) {
