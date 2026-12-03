@@ -22,5 +22,6 @@ Resume from the last line marked DONE. Update after each completed step.
 - DONE Step 0 2026-12-03 22:15 IST: baseline `npm ci` OK, `npm run build` fails (no index.html). Owner said go for Phases 1 to 6.
 - DONE Phase 1 app shell 2026-12-03 (build OK, contrast script passes both themes, headless Chrome screenshots 360/768/1280 light+night, no console errors). Commit 6e3326f.
 - DONE Phase 2 live data layer 2026-12-03 (build OK; npm test 37 pass: every alarm tier, vitals off, offline at 15 s on browser receive time, stale data, clock skew, browser disconnected, ingest, demo ward). Demo mode checked in headless Chrome. Not tested against real Firebase. Commit 934ed65.
-- DONE Phase 3 ward overview and bed detail 2026-12-03 (build OK, npm test 47 pass, demo beds cover idle/running/paused/done, every alarm, vitals off, offline; screenshots 360/768/1280 light+night, no console errors; unreachable state checked with a fake config). Commit hash: next checkpoint.
-- NEXT Phase 4: infusion controls, settings and sync feedback (first: read-only git diff of docs/CONTRACT.md against finale/firmware).
+- DONE Phase 3 ward overview and bed detail 2026-12-03 (build OK, npm test 47 pass, demo beds cover idle/running/paused/done, every alarm, vitals off, offline; screenshots 360/768/1280 light+night, no console errors; unreachable state checked with a fake config). Commit 8848d3d.
+- DONE Phase 4 controls 2026-12-03 (npm test 72 pass: every range edge, write payloads only under control/, whole sub-objects, rev+1, updatedBy web, throttle, sent/applied logic, typing conflict; controls driven in headless Chrome in demo mode). Commit hash: next checkpoint.
+- NEXT Phase 5: unusual flow events log.

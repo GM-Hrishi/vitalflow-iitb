@@ -1,9 +1,10 @@
 import { INFUSION_WORD, formatClock, formatElapsed } from '../lib/format.js'
+import { InfusionControls } from './InfusionControls.jsx'
 import { StatusTag } from './StatusTag.jsx'
 
 const TAG = { idle: ['neutral', 'clock'], running: ['normal', 'ok'], paused: ['neutral', 'clock'], done: ['normal', 'check'] }
 
-/** Read-only view of the unit's infusion. The controls are added in Phase 4. */
+/** The unit's infusion as it reports it, with the controls to change it. */
 export function InfusionPanel({ bed }) {
   const inf = bed.reading.infusion
   if (!inf) {
@@ -62,6 +63,7 @@ export function InfusionPanel({ bed }) {
           </div>
         )}
       </dl>
+      <InfusionControls bed={bed} />
       <p className="vf-caption">The timer only records what staff start. VitalFlow does not control the drip.</p>
     </section>
   )

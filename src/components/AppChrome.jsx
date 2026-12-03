@@ -4,6 +4,7 @@ import { isFirebaseConfigured } from '../lib/firebase.js'
 import { AlarmAnnouncer } from './AlarmAnnouncer.jsx'
 import { Icon } from './Icon.jsx'
 import { ThemeSwitch } from './ThemeSwitch.jsx'
+import { WriteWatcher } from './WriteWatcher.jsx'
 
 const TABS = [
   { to: '/', label: 'Ward', icon: 'bed', end: true },
@@ -45,6 +46,7 @@ export function AppChrome() {
         <ThemeSwitch />
       </header>
       <AlarmAnnouncer />
+      <WriteWatcher />
       <main id="main" className="vf-main" tabIndex={-1}>
         <Outlet />
       </main>

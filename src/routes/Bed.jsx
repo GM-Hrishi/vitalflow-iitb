@@ -202,7 +202,7 @@ function VitalsPanel({ bed }) {
       {bed.vitalsOff ? (
         <Note tone="info">
           <b>Vitals off.</b> Heart rate and SpO₂ are switched off on this unit. You can turn them on in{' '}
-          <Link to="/settings" style={{ color: 'var(--primary)', fontWeight: 600 }}>
+          <Link to={`/settings?bed=${bed.id}`} style={{ color: 'var(--primary)', fontWeight: 600 }}>
             Settings
           </Link>
           .
@@ -266,7 +266,7 @@ function LimitsPanel({ bed }) {
         <h2 id="lim-h" className="vf-subhead">
           Order and limits
         </h2>
-        <Link className="vf-btn vf-btn-secondary" to="/settings">
+        <Link className="vf-btn vf-btn-secondary" to={`/settings?bed=${bed.id}`}>
           Change in Settings
         </Link>
       </div>

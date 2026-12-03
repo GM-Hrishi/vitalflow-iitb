@@ -12,6 +12,8 @@ import {
 } from './firebase.js'
 import { deriveBedState, ingestBeds, resetSeen, sortBeds } from './bedState.js'
 import { mergeLoggedHistory } from './flowHistory.js'
+import { mockUnit } from './controlClient.js'
+import { createMockControl } from './mockControl.js'
 import { mockBeds, mockEvents, mockHistory } from './mockWard.js'
 import { normalizeEvent, normalizeHistorySample } from './reading.js'
 
@@ -75,9 +77,11 @@ export function TelemetryProvider({ children }) {
   useEffect(() => {
     if (!isMockMode) return undefined
     const startedAt = Date.now()
+    const unit = createMockControl()
+    mockUnit.apply = (bedId, key, payload, at) => unit.apply(bedId, key, payload, at)
     const tick = () => {
       const t = Date.now()
-      setData((prev) => ingestBeds(prev, mockBeds(t, startedAt), t))
+      setData((prev) => ingestBeds(prev, unit.merge(mockBeds(t, startedAt), t), t))
     }
     tick()
     // Demo trend: about an hour of made-up flow, so the chart has something to draw.
@@ -89,7 +93,10 @@ export function TelemetryProvider({ children }) {
     setTrendReady(Object.fromEntries(Object.keys(trend).map((id) => [id, true])))
     const timer = setInterval(tick, 1000)
     setEvents(parseEvents(mockEvents(startedAt)))
-    return () => clearInterval(timer)
+    return () => {
+      clearInterval(timer)
+      mockUnit.apply = null
+    }
   }, [])
 
   // --- Firebase: sign in, then watch beds/ ---------------------------------------
