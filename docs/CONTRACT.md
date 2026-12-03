@@ -45,6 +45,7 @@ State machine (on the device and from the web alike):
 - **Pause**: `running` → `paused`. **Resume** = Start from `paused`.
 - **Dose done**: `dosesDone + 1`. Reaching `dosesTotal` sets `state = done` and freezes `elapsedSec`.
 - **Reset**: → `idle`, `elapsedSec = 0`, `startedAt = 0`, `dosesDone = 0` (dose volume and total are kept).
+- **Editing the count or total**: Dose done also works while `idle` or `paused`. Setting `dosesDone` equal to `dosesTotal` (or lowering the total to the count) sets `done` the same way. Lowering `dosesTotal` below `dosesDone` clamps `dosesDone` to the new total. Raising the total or lowering the count on a `done` course reopens it as `paused` (`idle` if it never ran); Start resumes it.
 - **After a reboot** the device restores the saved values as `paused` (the downtime is unknown) and shows "Press Start". Elapsed time is saved on every state change and every 30 s while running, so up to 30 s can be lost.
 
 ## Web to device: `control/<bed>`

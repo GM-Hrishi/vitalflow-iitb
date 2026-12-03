@@ -69,3 +69,15 @@ Step 0 baseline (stop for "go") -> Phase 1 -> Phase 2 (board-test stop) -> Phase
 - Board-only: nothing new to see on the TFT; with the new secrets.h format, boot should join WIFI_NETS[0] exactly as before.
 - Owner action: to use the new format, add the marker, WIFI_NETS and DATABASE_URL to your real secrets.h (see secrets.example.h). The old format keeps working.
 - Open: as before (FIRMWARE_QUESTIONS.md missing, Firebase project choice). Next: Phase 2, waiting for owner instruction.
+
+- Correction (13:40 IST): finale/firmware branched from main at c8d9137 (owner docs fix: landscape TFT, 300 ms push), not 62e6dad as written above. Phase 1 commit b867d56. A stray empty root-level vitalflow_v4.ino made by a failed shell command was deleted (never committed).
+
+### Phase 2 (2026-12-03 IST) - firmware agent, done; STOP for board test
+- New `infusion.h` (pure state machine + 32-byte NVS record), `infusion_store.h` (NVS "vfinf", key "course"). Saved on every change and every 30 s while running; NVS failure backs off 5 s and sets the NVS! flag. Reboot restores a running course as paused with "Press Start" (footer alternates every 2 s with "Paused - Press Start"). startedAt from a Start before NTP is back-filled at sync.
+- `menu.h`: 12 items in the approved order, 8 visible, scrolling (`top`). Press model: short OK on release (< 1.5 s), long OK at 1.5 s while held = Back (list -> Home, edit -> discard, Infusion edit/reset-confirm -> Infusion screen); one hold fires once. Infusion screen: status line (state + elapsed), rows Start/Pause/Resume, Dose done +1, Dose volume (1-2000, step 10, default 100 mL), Doses done (0..total), Doses total (1-99), Reset course (No/Yes confirm), Back. Wi-Fi, Vitals, BP estimate, Events open read-only info screens until Phases 3/5/6/7.
+- Home footer: `T hh:mm:ss  D n/m` (IP moved to Show IP and the NO WIFI banner). Serial `inf show`.
+- docs/CONTRACT.md: one line on editing count/total (clamp, done, reopen as paused/idle) so the web matches the device.
+- Not in this phase: infusion in the live PUT (Phase 4), Factory defaults does not touch the course (by design).
+- Verified: menu_test 67/0 (29 original unchanged + 38 new), infusion_test 41/0, rules_test 55/0; rules.h and rules_cases.json unchanged; compile OK with in-repo secrets.h (1,191,891 B, globals 56,420 B) and with secrets.example.h in a scratchpad copy (1,191,863 B). No new warnings in our files.
+- Board-only (owner): TFT layout/scrolling, button feel, NVS persistence across reset, footer alternation. Steps in the session report.
+- Next: Phase 3 only after owner says "board test passed". Remaining: 3, 4 (board stop), 5, 6, 7 (BP model stop). Freeze Sat 5 Dec 12:00 IST.

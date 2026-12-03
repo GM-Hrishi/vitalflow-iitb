@@ -8,9 +8,9 @@ Resume from the last line marked DONE. Update after each completed step.
 - Cut line: Sat 5 Dec noon. Anything failing its test is switched off, not shipped half-working.
 
 ## Firmware (branch finale/firmware; amendments in AGENT_BOARD.md 2026-12-03 13:24 IST are binding)
-- DONE Step 0 baseline 2026-12-03 (no commit; base 62e6dad): menu_test 29/0, rules_test 55/0, compile OK 1,186,211 B / 56,300 B. Waiting for owner "go".
-- DONE Phase 1 contract and secrets 2026-12-03, commit: see the line below (a commit cannot contain its own hash).
-- TODO Phase 2 infusion timer, dose fields, TFT screens. STOP for board test.
+- DONE Step 0 baseline 2026-12-03 (no commit; base c8d9137): menu_test 29/0, rules_test 55/0, compile OK 1,186,211 B / 56,300 B. Waiting for owner "go".
+- DONE Phase 1 contract and secrets 2026-12-03, commit b867d56.
+- DONE Phase 2 infusion timer, dose fields, TFT screens 2026-12-03 (PC tests + compile; commit hash added below). WAITING for owner "board test passed".
 - TODO Phase 3 Wi-Fi list with saved networks.
 - TODO Phase 4 two-way sync. STOP for board test.
 - TODO Phase 5 vitals toggle.

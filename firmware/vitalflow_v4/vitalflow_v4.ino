@@ -11,6 +11,8 @@
  *   rules.h           alarm rules ported from the dashboard, work with no network
  *   settings_store.h  settings in NVS namespace "vitalflow", changed only on the unit
  *   menu.h            settings menu (long-press SELECT), drawn in this file
+ *   infusion.h        infusion timer, dose volume and dose count (NVS "vfinf"
+ *                     via infusion_store.h), Infusion screen, Home footer
  *   local_web.h       read-only bedside page, also reachable by LAN IP
  * With nothing stored in NVS the unit behaves like v3, plus the new screens, page,
  * payload fields and the FLOW STOPPED banner. Open items: FIRMWARE_QUESTIONS.md.
@@ -96,6 +98,7 @@
 #include "rules.h"
 #include "settings_store.h"
 #include "menu.h"
+#include "infusion_store.h"
 #include <sys/time.h>
 
 // ================= Pins (locked, all tested) =================
@@ -234,6 +237,7 @@ struct State {
 };
 State g = {};
 bool cfgWarning = false;  // NVS read or write failed: shown small on the TFT
+Infusion inf;             // infusion course: owned by loop() (menu, footer, NVS)
 VitalsBrain brain;                  // owned by vitalsTask after setup()
 volatile uint8_t simMode = SIM_OFF; // serial "sim ..." demo injection
 volatile bool baselineResetRequested = false;
@@ -1326,7 +1330,11 @@ void updateDisplayAndAlarms() {
   if (flowOffHeld && !flowOffActive && !emptyNow) playTone(1200, 80);
   flowOffActive = flowOffHeld;
 
-  drawFooter(s.ip[0] ? String("IP ") + s.ip : String("no WiFi  AP 192.168.4.1"));
+  // Infusion timer and doses; the IP is on Show IP and the NO WIFI banner.
+  char footer[32];
+  infFooterText(inf, millis(), footer, sizeof(footer));
+  if (inf.needsStart && millis() / 2000 % 2) strlcpy(footer, "Paused - Press Start", sizeof(footer));
+  drawFooter(footer);
 
   // Banner: most important first. It stays live while the menu is open.
   if (unresp) drawBanner("CHECK PATIENT NOW", ST77XX_RED);
@@ -1389,8 +1397,11 @@ void serviceAlarmEngine() {
 #define MENU_ROW_H 9
 #define MENU_AREA_H 85
 
-const char *const MENU_LABELS[ITEM_COUNT] = {"Rate mL/hr", "Tolerance", "Low volume",
-                                             "Bottle", "Show IP", "Factory defaults", "Exit"};
+const char *const MENU_LABELS[ITEM_COUNT] = {"Rate mL/hr", "Tolerance", "Low volume", "Bottle",
+                                             "Infusion", "Wi-Fi", "Vitals", "BP estimate (exp)",
+                                             "Events", "Show IP", "Factory defaults", "Exit"};
+const char *const INF_ROW_LABELS[INF_ROW_COUNT] = {"", "Dose done +1", "Dose volume", "Doses done",
+                                                   "Doses total", "Reset course", "Back"};
 
 void menuValueText(uint8_t item, uint16_t value, char *out, size_t cap) {
   switch (item) {
@@ -1406,9 +1417,10 @@ void menuValueText(uint8_t item, uint16_t value, char *out, size_t cap) {
 }
 
 void drawMenuRow(uint8_t item, const Config &live) {
+  if (item < menu.top || item >= menu.top + MENU_VISIBLE_ROWS) return;
   bool selected = item == menu.selected;
   bool editing = selected && menu.screen == MENU_EDIT;
-  int y = MENU_ROW_Y + item * MENU_ROW_H;
+  int y = MENU_ROW_Y + (item - menu.top) * MENU_ROW_H;
   uint16_t bg = editing ? ST77XX_YELLOW : selected ? ST77XX_CYAN : ST77XX_BLACK;
   tft.fillRect(0, y, 160, MENU_ROW_H, bg);
   tft.setTextSize(1);
@@ -1422,7 +1434,61 @@ void drawMenuRow(uint8_t item, const Config &live) {
     menuValueText(item, editing ? menu.editValue : configGet(live, field), value, sizeof(value));
     tft.setCursor(158 - 6 * strlen(value), y + 1);
     tft.print(value);
+  } else if (item == ITEM_INFUSION) {
+    const char *state = infStateName(inf.state);
+    tft.setCursor(158 - 6 * strlen(state), y + 1);
+    tft.print(state);
   }
+}
+
+// ---- Infusion screen: a status line, then INF_ROW_COUNT rows
+const char *infRunLabel() {
+  switch (inf.state) {
+    case INF_RUNNING: return "Pause";
+    case INF_PAUSED: return "Resume";
+    case INF_DONE: return "Course done";
+    default: return "Start";
+  }
+}
+
+// State and elapsed time; redraws only when the text changed, unless forced.
+void drawInfStatus(bool force) {
+  static char shownStatus[32];
+  char text[32];
+  uint32_t sec = inf.elapsedSec(millis());
+  snprintf(text, sizeof(text), "%-12s %02lu:%02lu:%02lu", inf.needsStart ? "Press Start" : infStateName(inf.state),
+           (unsigned long)(sec / 3600), (unsigned long)(sec / 60 % 60), (unsigned long)(sec % 60));
+  if (!force && strcmp(text, shownStatus) == 0) return;
+  strlcpy(shownStatus, text, sizeof(shownStatus));
+  tft.fillRect(0, MENU_ROW_Y, 160, MENU_ROW_H, ST77XX_BLACK);
+  tft.setTextSize(1);
+  tft.setTextColor(inf.state == INF_RUNNING ? ST77XX_GREEN : ST77XX_YELLOW);
+  tft.setCursor(2, MENU_ROW_Y + 1);
+  tft.print(text);
+}
+
+void drawInfRow(uint8_t row) {
+  bool selected = row == menu.infRow;
+  bool editing = selected && menu.screen == MENU_INF_EDIT;
+  int y = MENU_ROW_Y + (row + 1) * MENU_ROW_H;
+  uint16_t bg = editing ? ST77XX_YELLOW : selected ? ST77XX_CYAN : ST77XX_BLACK;
+  tft.fillRect(0, y, 160, MENU_ROW_H, bg);
+  tft.setTextSize(1);
+  tft.setTextColor(selected ? ST77XX_BLACK : ST77XX_WHITE);
+  tft.setCursor(2, y + 1);
+  tft.print(row == INF_ROW_RUN ? infRunLabel() : INF_ROW_LABELS[row]);
+
+  char value[16] = "";
+  InfField f;
+  if (infRowField(row, f)) {
+    uint16_t v = editing ? menu.editValue : infFieldGet(inf, f);
+    if (f == IF_DOSE_ML) snprintf(value, sizeof(value), "%u mL", v);
+    else snprintf(value, sizeof(value), "%u", v);
+  } else if (row == INF_ROW_DOSE) {
+    snprintf(value, sizeof(value), "%u/%u", inf.dosesDone, inf.dosesTotal);
+  }
+  tft.setCursor(158 - 6 * strlen(value), y + 1);
+  tft.print(value);
 }
 
 void drawMenuTitle(const char *title, const char *hint) {
@@ -1444,19 +1510,62 @@ void drawMenuLine(int y, const String &text, uint16_t color) {
 
 void drawMenu(const Config &live, const char *ip, bool forceAll) {
   static MenuScreen lastScreen = MENU_CLOSED;
-  static uint8_t lastSelected = 0;
+  static uint8_t lastSelected = 0, lastTop = 0, lastInfRow = 0;
   bool listShown = menu.screen == MENU_LIST || menu.screen == MENU_EDIT;
   bool wasListShown = lastScreen == MENU_LIST || lastScreen == MENU_EDIT;
+  bool infShown = menu.screen == MENU_INFUSION || menu.screen == MENU_INF_EDIT;
+  bool wasInfShown = lastScreen == MENU_INFUSION || lastScreen == MENU_INF_EDIT;
 
-  if (listShown && wasListShown && !forceAll) {
+  if (listShown && wasListShown && !forceAll && lastTop == menu.top) {
     // Only what changed, so the loop never waits long on the screen.
     if (lastSelected != menu.selected) drawMenuRow(lastSelected, live);
     drawMenuRow(menu.selected, live);
   } else if (listShown) {
-    drawMenuTitle("Settings", "SELECT=ok");
+    drawMenuTitle("Settings", "hold OK=back");
     for (uint8_t i = 0; i < ITEM_COUNT; i++) drawMenuRow(i, live);
+  } else if (infShown && wasInfShown && !forceAll) {
+    // Values and the Start/Pause label can change on any action: rows are cheap.
+    drawInfStatus(false);
+    for (uint8_t r = 0; r < INF_ROW_COUNT; r++) {
+      if (r == menu.infRow || r == lastInfRow || r == INF_ROW_RUN || r == INF_ROW_DOSE || r == INF_ROW_DONE ||
+          r == INF_ROW_TOTAL)
+        drawInfRow(r);
+    }
+  } else if (infShown) {
+    drawMenuTitle("Infusion", "hold OK=back");
+    drawInfStatus(true);
+    for (uint8_t r = 0; r < INF_ROW_COUNT; r++) drawInfRow(r);
+  } else if (menu.screen == MENU_CONFIRM_RESET) {
+    drawMenuTitle("Reset course", "");
+    drawMenuLine(16, "Start a new infusion?", ST77XX_WHITE);
+    drawMenuLine(28, "Timer and doses done go", COLOR_GREY);
+    drawMenuLine(38, "to 0. Volume and total", COLOR_GREY);
+    drawMenuLine(48, "are kept.", COLOR_GREY);
+    drawMenuLine(62, menu.confirmYes ? "UP/DOWN: > YES" : "UP/DOWN: > NO", ST77XX_YELLOW);
+    drawMenuLine(72, "OK to confirm", COLOR_GREY);
+  } else if (menu.screen == MENU_INFO) {
+    drawMenuTitle(MENU_LABELS[menu.selected], "OK=back");
+    if (menu.selected == ITEM_WIFI) {
+      drawMenuLine(16, ip[0] ? "Connected" : "Not connected", ip[0] ? ST77XX_GREEN : ST77XX_YELLOW);
+      if (ip[0]) drawMenuLine(26, String("IP ") + ip, ST77XX_WHITE);
+      drawMenuLine(42, String("Saved networks: ") + WIFI_NETS_COUNT, COLOR_GREY);
+      drawMenuLine(52, "Network list: next update", COLOR_GREY);
+    } else if (menu.selected == ITEM_VITALS) {
+      drawMenuLine(16, "Pulse oximeter: on", ST77XX_WHITE);
+      drawMenuLine(28, "On/off switch: next", COLOR_GREY);
+      drawMenuLine(38, "update", COLOR_GREY);
+    } else if (menu.selected == ITEM_BP) {
+      drawMenuLine(16, "Off", ST77XX_WHITE);
+      drawMenuLine(28, "Experimental trend", COLOR_GREY);
+      drawMenuLine(38, "indicator, not a", COLOR_GREY);
+      drawMenuLine(48, "measurement. Not in", COLOR_GREY);
+      drawMenuLine(58, "this build.", COLOR_GREY);
+    } else {
+      drawMenuLine(16, "Unusual flow events:", ST77XX_WHITE);
+      drawMenuLine(28, "none recorded", COLOR_GREY);
+    }
   } else if (menu.screen == MENU_SHOW_IP) {
-    drawMenuTitle("Network", "SELECT=back");
+    drawMenuTitle("Network", "OK=back");
     drawMenuLine(16, "LAN IP", COLOR_GREY);
     drawMenuLine(26, ip[0] ? ip : "no WiFi", ST77XX_WHITE);
     drawMenuLine(42, "Hotspot", COLOR_GREY);
@@ -1468,10 +1577,54 @@ void drawMenu(const Config &live, const char *ip, bool forceAll) {
     drawMenuLine(28, "No order, +/-30%, low 10%", COLOR_GREY);
     drawMenuLine(38, "calibrated bottle size", COLOR_GREY);
     drawMenuLine(62, menu.confirmYes ? "UP/DOWN: > YES" : "UP/DOWN: > NO", ST77XX_YELLOW);
-    drawMenuLine(72, "SELECT to confirm", COLOR_GREY);
+    drawMenuLine(72, "OK to confirm", COLOR_GREY);
   }
   lastScreen = menu.screen;
   lastSelected = menu.selected;
+  lastTop = menu.top;
+  lastInfRow = menu.infRow;
+}
+
+// ---- Infusion course: apply, persist, checkpoint
+uint32_t infSavedRev = 0, infSavedMs = 0;
+bool infSaveFailed = false;
+
+void printInfusion(const char *what) {
+  Serial.printf("Infusion %s: state=%s elapsed=%lus dose=%umL doses=%u/%u rev=%lu startedAt=%llu%s\n", what,
+                infStateName(inf.state), (unsigned long)inf.elapsedSec(millis()), inf.doseVolumeMl, inf.dosesDone,
+                inf.dosesTotal, (unsigned long)inf.rev, (unsigned long long)inf.startedAt,
+                inf.needsStart ? " (restored paused: Press Start)" : "");
+}
+
+// what = nullptr for the quiet 30 s checkpoint.
+void saveInfusion(const char *what) {
+  if (infusionSave(inf, millis())) {
+    infSavedRev = inf.rev;
+    infSavedMs = millis();
+    if (what) printInfusion(what);
+    infSaveFailed = false;
+  } else {
+    cfgWarning = true;
+    infSaveFailed = true;
+    infSavedMs = millis();  // serviceInfusion() waits 5 s before trying again
+    Serial.println("Infusion NOT saved: NVS write failed.");
+  }
+}
+
+uint64_t epochNowOrZero() {
+  LOCK();
+  bool synced = g.timeSynced;
+  UNLOCK();
+  return synced ? epochMs() : 0;
+}
+
+// Saves on every change and every 30 s while running; fills startedAt at NTP sync.
+void serviceInfusion() {
+  uint64_t epoch = inf.startedAtPending ? epochNowOrZero() : 0;
+  if (epoch) inf.clockSynced(millis(), epoch);
+  if (infSaveFailed && millis() - infSavedMs < 5000) return;
+  if (inf.rev != infSavedRev) saveInfusion("saved");
+  else if (inf.state == INF_RUNNING && millis() - infSavedMs >= INF_SAVE_EVERY_MS) saveInfusion(nullptr);
 }
 
 void serviceMenu() {
@@ -1483,7 +1636,15 @@ void serviceMenu() {
   UNLOCK();
 
   MenuOutput out;
-  menu.tick(millis(), digitalRead(BTN_UP) == LOW, digitalRead(BTN_DOWN) == LOW, digitalRead(BTN_SELECT) == LOW, live, out);
+  menu.tick(millis(), digitalRead(BTN_UP) == LOW, digitalRead(BTN_DOWN) == LOW, digitalRead(BTN_SELECT) == LOW, live, out,
+            &inf);
+
+  // Infusion actions and edits; serviceInfusion() saves them.
+  if (out.infAction == INF_ACT_RUN) inf.toggleRun(millis(), epochNowOrZero());
+  else if (out.infAction == INF_ACT_DOSE) inf.doseDone(millis());
+  else if (out.infAction == INF_ACT_RESET) inf.reset();
+  if (out.infSave && !inf.setField(out.infField, out.infValue, millis()))
+    Serial.printf("Infusion edit rejected: field %u value %u\n", out.infField, out.infValue);
 
   // A rejected or failed edit keeps the previous setting, so the alarms always run
   // on valid limits.
@@ -1520,6 +1681,8 @@ void serviceMenu() {
     drawMenu(live, ip, true);
   } else if (out.changed) {
     drawMenu(live, ip, false);
+  } else if (menu.screen == MENU_INFUSION || menu.screen == MENU_INF_EDIT) {
+    drawInfStatus(false);  // the running timer; redraws only when the text changes
   }
 }
 
@@ -1594,6 +1757,12 @@ void setup() {
   if (!g.cfg.volumeSet) g.cfg.volumeMl = calibratedVolumeMl();
   Serial.printf("Settings: rate %u mL/hr, tolerance %u%%, low %u%%, bottle %u mL%s\n", g.cfg.rxMlHr, g.cfg.devPct,
                 g.cfg.lowPct, g.cfg.volumeMl, cfgWarning ? " (NVS warning, using defaults)" : "");
+  if (!infusionLoad(inf)) {
+    cfgWarning = true;
+    Serial.println("Infusion record unreadable: starting a fresh course.");
+  }
+  infSavedRev = inf.rev;
+  printInfusion("loaded");
   setupLoadCell();
   showBootStatus("Storage", "Mounting offline log...");
   logbook.begin();
@@ -1642,7 +1811,7 @@ void calibrate(bool empty) {
                 calEmptyG, calFullG, (calFullG - calEmptyG) / FLUID_DENSITY_G_PER_ML);
 }
 
-// Serial commands: "sim regular|irregular|unresponsive|off", "baseline reset".
+// Serial commands: "sim regular|irregular|unresponsive|off", "baseline reset", "inf show".
 void serviceSerial() {
   static String line;
   while (Serial.available()) {
@@ -1665,6 +1834,7 @@ void serviceSerial() {
     else if (line == "mute off") setMuted(false);
     else if (line == "raw on") rawStream = true;
     else if (line == "raw off") rawStream = false;
+    else if (line == "inf show") printInfusion("now");
     if (line.length()) Serial.printf("cmd '%s' -> sim=%u\n", line.c_str(), simMode);
     line = "";
   }
@@ -1674,6 +1844,7 @@ void loop() {
   serviceLoadCell();
   serviceAlarmEngine();
   serviceMenu();
+  serviceInfusion();
   updateDisplayAndAlarms();
   serviceSerial();
   logSecond();
