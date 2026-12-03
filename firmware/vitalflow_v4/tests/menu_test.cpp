@@ -283,6 +283,30 @@ int main() {
     s.longSelect();
     check("long SELECT leaves the Wi-Fi screen", s.menu.screen == MENU_LIST && s.menu.selected == ITEM_WIFI);
   }
+  // ---- hold-while-editing (Phase 4)
+  {
+    Sim s;
+    s.open();
+    bool list = !s.menu.isEditing();
+    s.clickSelect();
+    bool edit = s.menu.isEditing();
+    s.clickSelect();
+    for (int i = 0; i < ITEM_FACTORY_DEFAULTS; i++) s.clickDown();
+    s.clickSelect();
+    bool confirm = s.menu.isEditing();
+    s.clickSelect();
+    s.longSelect();
+    s.openInfusion();
+    bool infScreen = !s.menu.isEditing();
+    s.toInfRow(INF_ROW_TOTAL);
+    s.clickSelect();
+    bool infEdit = s.menu.isEditing();
+    s.longSelect();
+    s.toInfRow(INF_ROW_RESET);
+    s.clickSelect();
+    bool reset = s.menu.isEditing();
+    check("website changes wait on edit and confirm screens only", list && edit && confirm && infScreen && infEdit && reset);
+  }
   // ---- Infusion screen
   {
     Sim s;

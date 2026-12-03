@@ -36,7 +36,7 @@ All existing fields stay as they are (CLAUDE.md "Live contract", plus `cfg`, `al
 | `dosesTotal` | int | 1–99 | device or web |
 | `dosesDone` | int | 0..`dosesTotal` | device or web. Counted manually (nurse presses "Dose done"), never automatically. |
 | `rev` | int | ≥ 0 | Bumped by every change to this object. |
-| `updatedAt` | int | epoch ms | Time of the last change, from whichever side made it. |
+| `updatedAt` | int | epoch ms, or 0 | Time of the last change, from whichever side made it. 0 = never changed since the unit was flashed. |
 | `updatedBy` | string | `device` \| `web` | Who made the last change. |
 
 State machine (on the device and from the web alike):

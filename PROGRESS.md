@@ -11,8 +11,8 @@ Resume from the last line marked DONE. Update after each completed step.
 - DONE Step 0 baseline 2026-12-03 (no commit; base c8d9137): menu_test 29/0, rules_test 55/0, compile OK 1,186,211 B / 56,300 B. Waiting for owner "go".
 - DONE Phase 1 contract and secrets 2026-12-03, commit b867d56.
 - DONE Phase 2 infusion timer, dose fields, TFT screens 2026-12-03 (PC tests + compile), commit 43aa76c. Board test deferred (amendment 5 revised): see docs/BOARD_TEST.md.
-- DONE Phase 3 Wi-Fi list with saved networks 2026-12-03 (PC tests + compile, not on board). Commit: next line after it is made.
-- TODO Phase 4 two-way sync. STOP for board test.
+- DONE Phase 3 Wi-Fi list with saved networks 2026-12-03 (PC tests + compile, not on board), commit a5cc570.
+- DONE Phase 4 two-way sync 2026-12-03 (PC tests + compile only; NEVER run against real Firebase). Commit: hash added after it is made.
 - TODO Phase 5 vitals toggle.
 - TODO Phase 6 unusual flow events.
 - TODO Phase 7 BP estimate (flag 0 until 2-6 pass; STOP for model OK).

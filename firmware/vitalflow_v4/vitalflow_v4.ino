@@ -15,6 +15,9 @@
  *                     via infusion_store.h), Infusion screen, Home footer
  *   wifi_select.h     Wi-Fi list and choice among the saved networks (netTask
  *                     scans and connects; last good network in NVS "vfwifi")
+ *   sync_merge.h      website sync: netTask polls control/<bed> every 4 s,
+ *                     loop() applies newer copies (last write wins), the live
+ *                     PUT mirrors infusion, wifiSsid, rssi (stamps: sync_store.h)
  *   local_web.h       read-only bedside page, also reachable by LAN IP
  * With nothing stored in NVS the unit behaves like v3, plus the new screens, page,
  * payload fields and the FLOW STOPPED banner. Open items: FIRMWARE_QUESTIONS.md.
@@ -101,6 +104,7 @@
 #include "settings_store.h"
 #include "menu.h"
 #include "infusion_store.h"
+#include "sync_store.h"
 #include <sys/time.h>
 
 // ================= Pins (locked, all tested) =================
@@ -134,7 +138,8 @@ const char *BED_ID = "bed-01";
 
 // Pushes go back-to-back over one kept-alive TLS connection, at most this often.
 const uint32_t PUSH_INTERVAL_MS = 300;
-#define LIVE_JSON_CAP 1024  // buildLiveJson() buffers; v3's 768 leaves too little room for cfg, alarms and ip
+#define LIVE_JSON_CAP 1536  // buildLiveJson() buffers: room for cfg, alarms, ip, infusion, wifiSsid
+const uint32_t CONTROL_POLL_MS = 4000;  // GET control/<bed>
 
 // ================= Load cell (measured 2026-10-08) =================
 // Scale factor, the only copy in this sketch. Load makes raw MORE negative, so it is
@@ -236,6 +241,15 @@ struct State {
   char wifiSsid[33];     // joined network, empty while there is no WiFi
   int rssi;
   uint32_t cloudOkMs;    // millis() of the last PUT answered 200, 0 = never
+  // infusion mirror for the live PUT, copied by loop() (which owns the course)
+  struct {
+    InfState state;
+    uint32_t elapsedSec, rev;
+    uint64_t startedAt, updatedAt;
+    uint16_t doseVolumeMl;
+    uint8_t dosesTotal, dosesDone;
+    bool byWeb;
+  } infSnap;
   // settings and alarm engine
   Config cfg;
   AlarmSet alarms;
@@ -255,6 +269,14 @@ bool wifiScanRequest = false;      // from the Wi-Fi screen
 bool wifiJoinRequest = false;
 WifiEntry wifiJoinEntry;
 char wifiLastGood[33] = "";        // NVS "vfwifi"/"last"; written by loop()
+
+// Website sync (sync_merge.h). netTask fills the inbox under LOCK; loop() owns
+// the stamps and applies the inbox.
+SyncMeta metaInf = {}, metaCfg = {};
+ControlSnapshot ctlInbox, ctlLast;  // newest unapplied poll / newest poll (for "sync status")
+bool ctlFresh = false;
+int ctlLastCode = 0;                // HTTP code of the last poll
+uint32_t ctlLastMs = 0;             // millis() of the last poll
 VitalsBrain brain;                  // owned by vitalsTask after setup()
 volatile uint8_t simMode = SIM_OFF; // serial "sim ..." demo injection
 volatile bool baselineResetRequested = false;
@@ -980,13 +1002,38 @@ uint64_t epochMs() {
   return (uint64_t)tv.tv_sec * 1000ULL + tv.tv_usec / 1000;
 }
 
+// Appends to a JSON buffer and keeps len inside it: after a truncation every
+// later append is a no-op, so nothing is ever written past the end.
+void jsonAppend(char *body, size_t cap, int &len, const char *fmt, ...) {
+  if (len < 0) len = 0;
+  if ((size_t)len >= cap - 1) return;
+  va_list ap;
+  va_start(ap, fmt);
+  int n = vsnprintf(body + len, cap - len, fmt, ap);
+  va_end(ap);
+  if (n > 0) len += n;
+  if ((size_t)len >= cap) len = cap - 1;
+}
+
+// An SSID can hold any byte: quotes and backslashes escaped, control bytes dropped.
+void jsonEscape(char *out, size_t cap, const char *in) {
+  size_t o = 0;
+  for (; *in && o + 2 < cap; in++) {
+    if ((uint8_t)*in < 0x20) continue;
+    if (*in == '"' || *in == '\\') out[o++] = '\\';
+    out[o++] = *in;
+  }
+  out[o] = 0;
+}
+
 // The live bed node, as pushed to Firebase and served on the hotspot.
 int buildLiveJson(char *body, size_t cap) {
   State s;
   LOCK();
   s = g;
   UNLOCK();
-  int len = snprintf(body, cap,
+  int len = 0;
+  jsonAppend(body, cap, len,
     "{\"bed\":\"%s\",\"weightGrams\":%.1f,\"flowRateMlPerHr\":%.1f,\"bottlePercentRemaining\":%.1f,"
     "\"bottleEmpty\":%s,\"lastUpdated\":%llu,\"sensorOnline\":%s,\"wifi\":%s,\"backlog\":%lu",
     BED_ID, constrain(s.grossG, 0.0f, 5000.0f), s.flowMlPerHr, s.percent,
@@ -994,22 +1041,43 @@ int buildLiveJson(char *body, size_t cap) {
     (s.hxConnected && s.tared) ? "true" : "false", s.wifi ? "true" : "false",
     (unsigned long)logbook.backlog());
   // Always say why HR/SpO2 may be missing, so the dashboard need not guess.
-  len += snprintf(body + len, cap - len, ",\"finger\":%s,\"signal\":\"%s\"",
-                  s.finger ? "true" : "false", signalName(s.maxConnected ? s.signal : SIG_OFFLINE));
-  if (s.maxConnected && s.hrValid) len += snprintf(body + len, cap - len, ",\"heartRate\":%d", s.hr);
-  if (s.maxConnected && s.spo2Valid) len += snprintf(body + len, cap - len, ",\"spo2\":%d", s.spo2);
-  len += snprintf(body + len, cap - len, ",\"fluidMl\":%.1f,\"capacityMl\":%.1f", s.fluidMl, s.capacityMl);
-  if (s.maxConnected) len += appendMlJson(body + len, cap - len, s.ml);
+  jsonAppend(body, cap, len, ",\"finger\":%s,\"signal\":\"%s\"",
+             s.finger ? "true" : "false", signalName(s.maxConnected ? s.signal : SIG_OFFLINE));
+  if (s.maxConnected && s.hrValid) jsonAppend(body, cap, len, ",\"heartRate\":%d", s.hr);
+  if (s.maxConnected && s.spo2Valid) jsonAppend(body, cap, len, ",\"spo2\":%d", s.spo2);
+  jsonAppend(body, cap, len, ",\"fluidMl\":%.1f,\"capacityMl\":%.1f", s.fluidMl, s.capacityMl);
+  if (s.maxConnected && (size_t)len < cap - 1) {
+    len += appendMlJson(body + len, cap - len, s.ml);
+    if ((size_t)len >= cap) len = cap - 1;
+  }
   // Added in v4, additive only. RTDB stores nothing for an empty array or a null,
   // so readers see "alarms" and "ip" as missing in those cases.
-  len += snprintf(body + len, cap - len,
-                  ",\"cfg\":{\"rxMlHr\":%u,\"devPct\":%u,\"lowPct\":%u,\"volumeMl\":%u},\"alarms\":[",
-                  s.cfg.rxMlHr, s.cfg.devPct, s.cfg.lowPct, s.cfg.volumeMl);
+  jsonAppend(body, cap, len,
+             ",\"cfg\":{\"rxMlHr\":%u,\"devPct\":%u,\"lowPct\":%u,\"volumeMl\":%u},\"alarms\":[",
+             s.cfg.rxMlHr, s.cfg.devPct, s.cfg.lowPct, s.cfg.volumeMl);
   for (uint8_t i = 0; i < s.alarms.count; i++) {
-    len += snprintf(body + len, cap - len, "%s\"%s\"", i ? "," : "", alarmKindName(s.alarms.kinds[i]));
+    jsonAppend(body, cap, len, "%s\"%s\"", i ? "," : "", alarmKindName(s.alarms.kinds[i]));
   }
-  len += snprintf(body + len, cap - len, s.ip[0] ? "],\"ip\":\"%s\"" : "],\"ip\":null", s.ip);
-  len += snprintf(body + len, cap - len, "}");
+  jsonAppend(body, cap, len, s.ip[0] ? "],\"ip\":\"%s\"" : "],\"ip\":null", s.ip);
+  // Phase 4: the device's truth for the website (docs/CONTRACT.md).
+  jsonAppend(body, cap, len,
+             ",\"infusion\":{\"state\":\"%s\",\"elapsedSec\":%lu,\"startedAt\":%llu,\"doseVolumeMl\":%u,"
+             "\"dosesTotal\":%u,\"dosesDone\":%u,\"rev\":%lu,\"updatedAt\":%llu,\"updatedBy\":\"%s\"}",
+             infStateName(s.infSnap.state), (unsigned long)s.infSnap.elapsedSec,
+             (unsigned long long)s.infSnap.startedAt, s.infSnap.doseVolumeMl, s.infSnap.dosesTotal,
+             s.infSnap.dosesDone, (unsigned long)s.infSnap.rev, (unsigned long long)s.infSnap.updatedAt,
+             s.infSnap.byWeb ? "web" : "device");
+  if (s.wifi && s.wifiSsid[0]) {
+    char ssid[70];
+    jsonEscape(ssid, sizeof(ssid), s.wifiSsid);
+    jsonAppend(body, cap, len, ",\"wifiSsid\":\"%s\",\"rssi\":%d", ssid, constrain(s.rssi, -127, 0));
+  }
+  jsonAppend(body, cap, len, "}");
+  if ((size_t)len >= cap - 1) {
+    static bool warned = false;
+    if (!warned) Serial.println("Live JSON truncated: raise LIVE_JSON_CAP.");
+    warned = true;
+  }
   return len;
 }
 
@@ -1150,6 +1218,9 @@ void netTask(void *) {
   https.setTimeout(3000);  // a stalled request must not freeze the live view
   String url = String(DATABASE_URL) + "/beds/" + BED_ID + ".json?auth=" + DATABASE_SECRET;
   String histUrl = String(DATABASE_URL) + "/history/" + BED_ID + ".json?auth=" + DATABASE_SECRET;
+  String ctlUrl = String(DATABASE_URL) + "/control/" + BED_ID + ".json?auth=" + DATABASE_SECRET;
+  uint32_t lastPoll = 0;
+  int lastLoggedPoll = 0;
 
   uint32_t lastPush = 0, lastBatchFail = 0, liveFirstUntil = 0;
   float lastPushedGross = -1000;
@@ -1229,6 +1300,35 @@ void netTask(void *) {
         if (code > 0) Serial.printf("Firebase PUT -> HTTP %d\n", code);
         else Serial.printf("Firebase PUT failed: %s\n", https.errorToString(code).c_str());
         if (code == 401) Serial.println("401: DATABASE_SECRET is wrong or missing.");
+      }
+    }
+
+    // Website changes: one small GET of control/<bed> every 4 s. Parsed here,
+    // applied by loop() (which owns the menu, the course and NVS).
+    if (now - lastPoll >= CONTROL_POLL_MS) {
+      lastPoll = now;
+      int code = -1;
+      String reply;
+      if (https.begin(client, ctlUrl)) {
+        code = https.GET();
+        if (code == 200 && https.getSize() <= 4096) reply = https.getString();
+        https.end();
+      }
+      ControlSnapshot snap;
+      bool parsed = code == 200 && parseControl(reply.c_str(), reply.length(), snap);
+      LOCK();
+      ctlLastCode = code;
+      ctlLastMs = millis();
+      if (parsed) {
+        ctlInbox = snap;
+        ctlLast = snap;
+        ctlFresh = true;
+      }
+      UNLOCK();
+      if (code != lastLoggedPoll || (code == 200 && !parsed)) {
+        lastLoggedPoll = code;
+        if (code == 200 && !parsed) Serial.println("control GET: reply is not JSON, ignored");
+        else Serial.printf("control GET -> %d\n", code);
       }
     }
 
@@ -1845,6 +1945,7 @@ void drawMenu(const Config &live, const char *ip, bool forceAll) {
 // ---- Infusion course: apply, persist, checkpoint
 uint32_t infSavedRev = 0, infSavedMs = 0;
 bool infSaveFailed = false;
+bool infSkipStamp = false;  // the unsaved rev change came from the web or the clock: no local stamp
 
 void printInfusion(const char *what) {
   Serial.printf("Infusion %s: state=%s elapsed=%lus dose=%umL doses=%u/%u rev=%lu startedAt=%llu%s\n", what,
@@ -1860,6 +1961,7 @@ void saveInfusion(const char *what) {
     infSavedMs = millis();
     if (what) printInfusion(what);
     infSaveFailed = false;
+    infSkipStamp = false;
   } else {
     cfgWarning = true;
     infSaveFailed = true;
@@ -1897,13 +1999,139 @@ void serviceWifiMemory() {
   Serial.printf("WiFi: last good network is now %s\n", ssid);
 }
 
+void stampLocal(SyncMeta &m, const char *key) {
+  syncStampLocal(m, epochNowOrZero(), logbook.boot, millis());
+  if (!syncMetaSave(key, m)) Serial.printf("Sync stamp %s NOT saved: NVS write failed.\n", key);
+}
+
 // Saves on every change and every 30 s while running; fills startedAt at NTP sync.
+// A change made here on the unit (rev moved, not by the web) is stamped for sync.
 void serviceInfusion() {
   uint64_t epoch = inf.startedAtPending ? epochNowOrZero() : 0;
-  if (epoch) inf.clockSynced(millis(), epoch);
+  if (epoch && inf.clockSynced(millis(), epoch)) {
+    infSkipStamp = true;  // not a change made by anyone
+    saveInfusion("startedAt filled at clock sync");
+  }
   if (infSaveFailed && millis() - infSavedMs < 5000) return;
-  if (inf.rev != infSavedRev) saveInfusion("saved");
-  else if (inf.state == INF_RUNNING && millis() - infSavedMs >= INF_SAVE_EVERY_MS) saveInfusion(nullptr);
+  if (inf.rev != infSavedRev) {
+    if (!infSkipStamp) stampLocal(metaInf, "inf");
+    saveInfusion("saved");
+  } else if (inf.state == INF_RUNNING && millis() - infSavedMs >= INF_SAVE_EVERY_MS) {
+    saveInfusion(nullptr);
+  }
+}
+
+void printSyncStatus() {
+  ControlSnapshot r;
+  int code;
+  uint32_t ago;
+  LOCK();
+  r = ctlLast;
+  code = ctlLastCode;
+  ago = ctlLastMs ? millis() - ctlLastMs : 0;
+  UNLOCK();
+  Serial.printf("SYNC local  infusion rev=%lu updatedAt=%llu by=%s%s | cfg updatedAt=%llu by=%s%s\n",
+                (unsigned long)inf.rev, (unsigned long long)metaInf.updatedAt, metaInf.byWeb ? "web" : "device",
+                metaInf.pending ? " (pending NTP)" : "", (unsigned long long)metaCfg.updatedAt,
+                metaCfg.byWeb ? "web" : "device", metaCfg.pending ? " (pending NTP)" : "");
+  Serial.printf("SYNC remote last GET %d, %lus ago | infusion %s rev=%lu updatedAt=%llu | cfg %s updatedAt=%llu\n",
+                code, (unsigned long)(ago / 1000),
+                !r.inf.present ? "absent" : r.inf.valid ? infStateName(r.inf.state) : "INVALID", (unsigned long)r.inf.rev,
+                (unsigned long long)r.inf.updatedAt, !r.cfg.present ? "absent" : r.cfg.valid ? "ok" : "INVALID",
+                (unsigned long long)r.cfg.updatedAt);
+}
+
+void applyRemoteCfg(const RemoteCfg &r) {
+  const uint16_t want[] = {r.rxMlHr, r.devPct, r.lowPct, r.volumeMl};
+  static const ConfigField FIELDS[] = {CF_RX, CF_DEV, CF_LOW, CF_VOLUME};
+  for (uint8_t i = 0; i < 4; i++) {
+    LOCK();
+    uint16_t have = configGet(g.cfg, FIELDS[i]);
+    UNLOCK();
+    // Only real changes: an unchanged bottle size keeps following the calibration.
+    if (have == want[i]) continue;
+    if (!configSaveField(FIELDS[i], want[i])) {
+      cfgWarning = true;
+      Serial.println("Web setting NOT saved: NVS write failed.");
+      continue;
+    }
+    LOCK();
+    configSet(g.cfg, FIELDS[i], want[i]);
+    UNLOCK();
+    Serial.printf("Setting from web: %s=%u\n", configKey(FIELDS[i]), want[i]);
+  }
+}
+
+// loop(): restamp changes made before NTP, apply newer web copies (held while an
+// edit screen is open), and copy the course into the state the PUT reads.
+void serviceSync() {
+  static uint32_t last = 0;
+  if (millis() - last < 250) return;
+  last = millis();
+
+  uint64_t epoch = epochNowOrZero();
+  if (epoch) {
+    SyncMeta *metas[] = {&metaInf, &metaCfg};
+    const char *keys[] = {"inf", "cfg"};
+    for (uint8_t i = 0; i < 2; i++) {
+      if (!metas[i]->pending) continue;
+      bool approx;
+      int64_t bootEpoch = metas[i]->pendingBoot == logbook.boot ? 0 : logbook.bootEpoch(metas[i]->pendingBoot, approx);
+      if (syncRestamp(*metas[i], logbook.boot, millis(), epoch, bootEpoch)) syncMetaSave(keys[i], *metas[i]);
+    }
+  }
+
+  bool fresh;
+  LOCK();
+  fresh = ctlFresh;
+  UNLOCK();
+  if (fresh && !menu.isEditing()) {
+    ControlSnapshot c;
+    LOCK();
+    c = ctlInbox;
+    ctlFresh = false;
+    UNLOCK();
+    static uint64_t warnedInf = 1, warnedCfg = 1;  // log an invalid copy once
+    if (c.inf.present && !c.inf.valid && warnedInf != c.inf.updatedAt) {
+      warnedInf = c.inf.updatedAt;
+      Serial.println("control/infusion ignored: missing or out-of-range field");
+    }
+    if (c.cfg.present && !c.cfg.valid && warnedCfg != c.cfg.updatedAt) {
+      warnedCfg = c.cfg.updatedAt;
+      Serial.println("control/cfg ignored: missing or out-of-range field");
+    }
+    if (c.inf.valid && remoteIsNewer(c.inf.updatedAt, c.inf.rev, metaInf, inf.rev, true)) {
+      infApplyRemote(inf, c.inf, millis(), epoch);
+      infSkipStamp = true;  // a web change, not one made on the unit
+      syncTakeRemote(metaInf, c.inf.updatedAt);
+      syncMetaSave("inf", metaInf);
+      saveInfusion("from web");
+      if (menu.screen == MENU_INFUSION) {  // show it at once
+        Config live;
+        LOCK();
+        live = g.cfg;
+        UNLOCK();
+        drawMenu(live, "", true);
+      }
+    }
+    if (c.cfg.valid && remoteIsNewer(c.cfg.updatedAt, 0, metaCfg, 0, false)) {
+      applyRemoteCfg(c.cfg);
+      syncTakeRemote(metaCfg, c.cfg.updatedAt);
+      syncMetaSave("cfg", metaCfg);
+    }
+  }
+
+  LOCK();
+  g.infSnap.state = inf.state;
+  g.infSnap.elapsedSec = inf.elapsedSec(millis());
+  g.infSnap.startedAt = inf.startedAt;
+  g.infSnap.doseVolumeMl = inf.doseVolumeMl;
+  g.infSnap.dosesTotal = inf.dosesTotal;
+  g.infSnap.dosesDone = inf.dosesDone;
+  g.infSnap.rev = inf.rev;
+  g.infSnap.updatedAt = metaInf.updatedAt;
+  g.infSnap.byWeb = metaInf.byWeb;
+  UNLOCK();
 }
 
 void serviceMenu() {
@@ -1964,6 +2192,7 @@ void serviceMenu() {
       live = g.cfg;
       UNLOCK();
       Serial.printf("Setting saved: %s=%u\n", configKey(out.field), out.value);
+      stampLocal(metaCfg, "cfg");
     } else {
       cfgWarning = true;
       Serial.println("Setting NOT saved: NVS write failed.");
@@ -1978,6 +2207,7 @@ void serviceMenu() {
       UNLOCK();
       cfgWarning = false;
       Serial.println("Settings back to factory defaults.");
+      stampLocal(metaCfg, "cfg");
     } else {
       cfgWarning = true;
       Serial.println("Factory defaults NOT applied: NVS write failed.");
@@ -2085,6 +2315,8 @@ void setup() {
   }
   infSavedRev = inf.rev;
   printInfusion("loaded");
+  syncMetaLoad("inf", metaInf);
+  syncMetaLoad("cfg", metaCfg);
   setupLoadCell();
   showBootStatus("Storage", "Mounting offline log...");
   logbook.begin();
@@ -2141,7 +2373,7 @@ void calibrate(bool empty) {
                 calEmptyG, calFullG, (calFullG - calEmptyG) / FLUID_DENSITY_G_PER_ML);
 }
 
-// Serial commands: "sim regular|irregular|unresponsive|off", "baseline reset", "inf show".
+// Serial commands: "sim regular|irregular|unresponsive|off", "baseline reset", "inf show", "sync status".
 void serviceSerial() {
   static String line;
   while (Serial.available()) {
@@ -2165,6 +2397,7 @@ void serviceSerial() {
     else if (line == "raw on") rawStream = true;
     else if (line == "raw off") rawStream = false;
     else if (line == "inf show") printInfusion("now");
+    else if (line == "sync status") printSyncStatus();
     if (line.length()) Serial.printf("cmd '%s' -> sim=%u\n", line.c_str(), simMode);
     line = "";
   }
@@ -2175,6 +2408,7 @@ void loop() {
   serviceAlarmEngine();
   serviceMenu();
   serviceInfusion();
+  serviceSync();
   serviceWifiMemory();
   updateDisplayAndAlarms();
   serviceSerial();

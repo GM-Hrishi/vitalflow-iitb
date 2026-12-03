@@ -193,6 +193,11 @@ struct MenuEngine {
   uint32_t lastPressMs = 0;
 
   bool isOpen() const { return screen != MENU_CLOSED; }
+  // A value or a yes/no is being chosen: website changes wait until it closes.
+  bool isEditing() const {
+    return screen == MENU_EDIT || screen == MENU_INF_EDIT || screen == MENU_CONFIRM_DEFAULTS ||
+           screen == MENU_CONFIRM_RESET;
+  }
 
   void tick(uint32_t now, bool upLevel, bool downLevel, bool selectLevel, const Config &live, MenuOutput &out,
             const Infusion *inf = nullptr) {
