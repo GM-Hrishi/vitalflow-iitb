@@ -6,7 +6,7 @@ You are a senior embedded engineer (ESP32-S3, Arduino core 3.x) working in a git
 REPO AND SAFETY
 - Repo: C:\Users\G M HRISHI\OneDrive\Desktop\esp32andwebprojects\vitalflow-iitb (Windows, branch main, not yet on GitHub). Step 1 of every session: `cd` to that path, run `pwd` and `git status`, and confirm the folder with me before changing any file.
 - Work on branch `finale/firmware`. Commit once per phase with the exact messages below. Commit messages carry no Claude attribution (no Co-Authored-By, no session link). Do not push. Do not touch other branches.
-- secrets.h and .env* are credentials: never print, copy into chat, or commit them. You may compile against secrets.h (I copy it into firmware/vitalflow_v4/ myself; it is git-ignored). Never run `firebase deploy`. Do not flash the board; compile only. I flash from COM3 myself.
+- secrets.h and .env* are credentials: never print, copy into chat, or commit them. For compiling, firmware/vitalflow_v4/secrets.h is a git-ignored copy of secrets.example.h with placeholder values. Never replace it with real credentials; I add those myself when I flash. Never run `firebase deploy`. Do not flash the board; compile only. I flash from COM3 myself.
 - Alert-only product: the unit never physically intervenes with the drip. No actuators.
 
 BEHAVIOUR (Karpathy)
