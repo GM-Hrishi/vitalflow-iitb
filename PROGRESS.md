@@ -24,5 +24,6 @@ Resume from the last line marked DONE. Update after each completed step.
 - DONE Phase 2 live data layer 2026-12-03 (build OK; npm test 37 pass: every alarm tier, vitals off, offline at 15 s on browser receive time, stale data, clock skew, browser disconnected, ingest, demo ward). Demo mode checked in headless Chrome. Not tested against real Firebase. Commit 934ed65.
 - DONE Phase 3 ward overview and bed detail 2026-12-03 (build OK, npm test 47 pass, demo beds cover idle/running/paused/done, every alarm, vitals off, offline; screenshots 360/768/1280 light+night, no console errors; unreachable state checked with a fake config). Commit 8848d3d.
 - DONE Phase 4 controls 2026-12-03 (npm test 72 pass: every range edge, write payloads only under control/, whole sub-objects, rev+1, updatedBy web, throttle, sent/applied logic, typing conflict; controls driven in headless Chrome in demo mode). Commit 5074a54.
-- DONE Phase 5 events log 2026-12-03 (npm test 74 pass; demo events render in table and cards, approximate time ~ shown, filter-empty state seen). Commit hash: next checkpoint.
-- NEXT Phase 6: docs, screenshots, test checklist, handoff.
+- DONE Phase 5 events log 2026-12-03 (npm test 74 pass; demo events render in table and cards, approximate time ~ shown, filter-empty state seen). Commit 84a007e.
+- DONE Phase 6 docs and handoff 2026-12-03 (screenshots 42 files in docs/design/screens-built, keyboard/touch/semantics script, docs/WEB_TEST.md, README). Commit hash: git log (message "docs: web test checklist and handoff").
+- NEXT: nothing queued. Owner: create the Firebase project, then run docs/WEB_TEST.md.

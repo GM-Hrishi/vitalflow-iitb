@@ -50,6 +50,9 @@ export function AppChrome() {
       <main id="main" className="vf-main" tabIndex={-1}>
         <Outlet />
       </main>
+      <footer className="vf-footer">
+        © {new Date().getFullYear()} Team VitalFlow. A prototype for the IITB-Honeywell hackathon, not a certified medical device.
+      </footer>
       <nav className="vf-tabbar" aria-label="Main">
         {TABS.map((tab) => (
           <NavLink key={tab.to} to={tab.to} end={tab.end}>

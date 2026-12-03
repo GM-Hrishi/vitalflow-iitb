@@ -76,3 +76,11 @@ body { margin: 0; background: var(--bg); }
   .vf-events-table { display: block; }
   .vf-events-cards { display: none; }
 }
+
+.vf-footer { padding: var(--space-4); font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+@container vf (min-width: 720px) { .vf-footer { padding: var(--space-4) var(--space-5); } }
+@container vf (min-width: 1100px) { .vf-footer { max-width: 1280px; margin: 0 auto; width: 100%; padding: var(--space-4) var(--space-7); } }
+
+/* Touch targets of at least 44 px (the design's segmented buttons are 40 px, the brand link 24 px). */
+.vf-brand { min-height: var(--touch); }
+.vf-seg button { min-height: var(--touch); min-width: var(--touch); }
