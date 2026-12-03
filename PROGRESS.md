@@ -17,3 +17,8 @@ Resume from the last line marked DONE. Update after each completed step.
 - TODO Phase 6 unusual flow events.
 - TODO Phase 7 BP estimate (flag 0 until 2-6 pass; STOP for model OK).
 - Priority if short on time: 2, 3+4, 5, 6, 7.
+
+## Web (branch finale/web; plan in docs/WEB_PLAN.md)
+- DONE Step 0 2026-12-03 22:15 IST: baseline `npm ci` OK, `npm run build` fails (no index.html). Owner said go for Phases 1 to 6.
+- DONE Phase 1 app shell 2026-12-03 (build OK, contrast script passes both themes, headless Chrome screenshots 360/768/1280 light+night, no console errors). Commit hash: see git log (recorded in the next checkpoint).
+- NEXT Phase 2: live data layer for the device contract.

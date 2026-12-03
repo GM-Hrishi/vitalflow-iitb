@@ -94,3 +94,19 @@ No hardware tonight: no board-test stops after Phase 2 or 4. Run Phases 3, 4, 5,
 - State gains `wifiSsid`, `rssi`, `cloudOkMs` (pushed in Phase 4). CONTRACT.md Wi-Fi notes updated; secrets.example.h comment updated.
 - Verified: wifi_select 16/0, menu 74/0 (one Phase 2 loop no longer includes ITEM_WIFI, since that placeholder is now the real screen; 7 new Wi-Fi cases), infusion 41/0, rules 55/0; compile OK both secrets variants (1,197,867 B / 1,197,887 B); clean build shows only the pre-existing volatile warning.
 - Board-only: real scan results, joining, hotspot stall during scans, captive portal "Cloud: no reply", boot time with no saved network in range.
+
+## 2026-12-03 22:15 IST - web agent (Claude Code), Step 0 done, owner said go
+Branch `finale/web` (worktree vitalflow-iitb-web). Plan: `docs/WEB_PLAN.md`. No push, no deploy, no firmware/ or firebase/ edits.
+- Baseline: `npm ci` OK; `npm run build` fails with UNRESOLVED_ENTRY index.html (repo has no app entry, only src/lib and src/config). Phase 1 adds it.
+- Owner decisions: firmware alarm tiers mirrored (High: patient-unresponsive, hr-low, bottle-empty, flow-stopped; Medium: hr-high, irregular-rhythm, hr-out-of-range, flow-high, flow-low, low-volume; web adds Offline and Weight-sensor-offline). Bed list discovered from `beds/` keys, no patient ID. A1 to A10 approved. Only new dependency: `@fontsource/ibm-plex-sans` (design system font, self-hosted).
+- Contract note for the firmware agent (no change requested): only `beds/<bed>/infusion` carries `updatedBy`, so the web detects "Applied by unit" for cfg, vitalsOn and bpOn by value match (bpCal: `bpEst.calAt === at`).
+- Unrelated problems found (not fixed): package.json scripts `dev:app` and `build:app` point at a missing `vite.mobile.config.js`; unused packages in package.json (Geist, Inter, number-flow, motion, Tailwind, recharts); `npm audit` reports vulnerabilities; legacy files unused after the new data layer (alertLog.js, flowExceptions.js, validateBed.js, store.js registry code).
+- CONTRACT vs prompt: prompt said hrOutOfRange is High; firmware rules.h makes `hr-out-of-range` Medium. Owner chose to mirror firmware.
+
+### Web Phase 1 (2026-12-03 IST) - web agent, done
+- Added index.html, public/ (favicon, robots.txt disallow all: patient dashboard), src/main.jsx, App.jsx (react-router, lazy routes), styles (tokens.css copied from the design, components.css from bundle.css, fonts self-hosted: Fraunces variable + IBM Plex Sans latin 400/600), AppChrome, theme switch (light/night, follows OS, stored in localStorage), skeleton, 404 and error pages, "Demo data" badge when env config is missing.
+- Removed src/lib/useRouteTheme.js (forced light; replaced by src/lib/theme.js).
+- Tools: `tools/contrast/check-contrast.mjs` (all token text pairs >= 4.5:1, control edges >= 3:1, both themes: passes); `tools/shot/shoot.mjs` (screenshots and console errors via installed Chrome over DevTools protocol, no dependency; on Git Bash set MSYS_NO_PATHCONV=1).
+- Verified: build passes; both themes render at 360/768/1280; no console errors; no horizontal scroll. Not real-data tested (no Firebase project).
+- Route pages are skeleton stubs until Phases 3, 4 and 5.
+- SEO items skipped, not applicable (login-less live ward dashboard, noindex): canonical URLs, structured data, sitemap, backlinks, author bio. OG image skipped for now (no image asset; og tags carry title and description); will add a WebP only if time allows.

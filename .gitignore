@@ -80,3 +80,6 @@ nurse_app/local.properties
 nurse_app/app/src/main/assets/web/firebase-config.json
 DripTrace_Final_Source/
 DripTrace_Final_Source.zip
+
+# Design canvas export (2.6 MB, not committed)
+docs/design/finale-screens.html

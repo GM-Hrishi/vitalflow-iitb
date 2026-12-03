@@ -1,0 +1,109 @@
+{
+  "manifestVersion": 3,
+  "name": "VitalFlow",
+  "namespace": "VitalFlow",
+  "files": [
+    "components/AlarmBanner/README.md",
+    "components/AppChrome/README.md",
+    "components/BedRow/README.md",
+    "components/BottleLevel/README.md",
+    "components/Button/README.md",
+    "components/Field/README.md",
+    "components/FlowBand/README.md",
+    "components/Notes/README.md",
+    "components/PriorityLamp/README.md",
+    "components/Segmented/README.md",
+    "components/Skeleton/README.md",
+    "components/StatusTag/README.md",
+    "components/Stepper/README.md",
+    "components/Switch/README.md",
+    "components/SyncStatus/README.md",
+    "components/VitalReadout/README.md",
+    "components/bundle.css",
+    "tokens.css"
+  ],
+  "libraries": [],
+  "components": [
+    {
+      "name": "AlarmBanner",
+      "group": "Status",
+      "summary": "Top-of-screen alarm for medium or high priority, with an IEC 60601-1-8 flash rate on the lamp only."
+    },
+    {
+      "name": "AppChrome",
+      "group": "Navigation",
+      "summary": "Top bar with wordmark, freshness and theme switch; bottom tabs on phones, top tabs from 720px."
+    },
+    {
+      "name": "BedRow",
+      "group": "Lists",
+      "summary": "Ward overview row, stacked on phones and a table row from 720px; sorted by priority."
+    },
+    {
+      "name": "BottleLevel",
+      "group": "Readouts",
+      "summary": "Remaining volume as a bar (lists) or a bottle glyph (bed detail), with the low-volume threshold marked."
+    },
+    {
+      "name": "Button",
+      "group": "Actions",
+      "summary": "One primary teal button per screen; secondary, ghost and danger for everything else."
+    },
+    {
+      "name": "Field",
+      "group": "Forms",
+      "summary": "Labelled input with unit suffix, hint and the full state set including changed-elsewhere for last-write-wins edits."
+    },
+    {
+      "name": "FlowBand",
+      "group": "Readouts",
+      "summary": "Current flow against the prescribed rate and its allowed deviation band."
+    },
+    {
+      "name": "Notes",
+      "group": "Feedback",
+      "summary": "Inline notes for info, error, offline, changed-elsewhere and success, plus the toast."
+    },
+    {
+      "name": "PriorityLamp",
+      "group": "Status",
+      "summary": "Small priority square used at the start of every list row."
+    },
+    {
+      "name": "Segmented",
+      "group": "Navigation",
+      "summary": "Filter control for the ward list and reports."
+    },
+    {
+      "name": "Skeleton",
+      "group": "Feedback",
+      "summary": "Loading skeleton and the empty state with its one action."
+    },
+    {
+      "name": "StatusTag",
+      "group": "Status",
+      "summary": "Severity and connection tag: colour, icon and word together, never colour alone."
+    },
+    {
+      "name": "Stepper",
+      "group": "Forms",
+      "summary": "Plus/minus counter for doses and a three-box hh:mm:ss entry for elapsed time."
+    },
+    {
+      "name": "Switch",
+      "group": "Forms",
+      "summary": "On/off switch with a visible label and explanation; used for vitals and the experimental BP estimate."
+    },
+    {
+      "name": "SyncStatus",
+      "group": "Status",
+      "summary": "Freshness line: who last wrote, how long ago, syncing backlog or offline."
+    },
+    {
+      "name": "VitalReadout",
+      "group": "Readouts",
+      "summary": "Label, large tabular value, unit and a footnote line for signal or limit state."
+    }
+  ],
+  "assetGroups": []
+}

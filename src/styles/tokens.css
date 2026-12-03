@@ -1,0 +1,167 @@
+/* VitalFlow — generated from tokens.json */
+:root, [data-theme="light"] {
+  --bg: #f3f7f5; /* Page background (saline mint-white / night: near-black green). */
+  --surface: #ffffff; /* Panels, rows, inputs. */
+  --sunken: #e7efeb; /* Track of bars, hover fill, segmented-control well. */
+  --raised: #ffffff; /* Popovers and dialogs (night needs a lighter layer than surface). */
+  --line: #c6d6cf; /* Hairlines between rows and around panels (decorative, not a control edge). */
+  --line-strong: #6f8a82; /* Control borders (inputs, secondary buttons): 3:1+ against surface and bg. */
+  --ink: #0f1f1b; /* Body text and numbers. */
+  --ink-muted: #4a625b; /* Secondary text, labels, units. 4.5:1+ on bg, surface and sunken. */
+  --primary: #0a6b63; /* Brand teal: the one primary button per screen, links, focus, normal flow marker. */
+  --primary-hover: #08564f; /* Primary button hover. */
+  --primary-tint: #dcefea; /* Prescribed-band fill, selected tab, info notes. */
+  --on-primary: #ffffff; /* Text on primary. */
+  --ok: #1e6b48; /* Normal / saved state text and icon. Always with the check icon. */
+  --ok-tint: #e1f2e8; /* Background of normal tags and success notes. */
+  --caution: #8a5300; /* Medium-priority text and icon on light grounds. */
+  --caution-fill: #f5b83d; /* Medium-priority banner and lamp fill. Text on it uses on-caution. */
+  --caution-tint: #fdf0d3; /* Medium-priority row background, changed-elsewhere notes. */
+  --on-caution: #2b1d00; /* Text and icons on caution-fill. */
+  --critical: #b42318; /* High-priority text and icon on light grounds. Never decorative. */
+  --critical-fill: #b42318; /* High-priority banner and lamp fill. Text on it uses on-critical. */
+  --critical-tint: #fce8e5; /* High-priority row background, error notes. */
+  --on-critical: #ffffff; /* Text and icons on critical-fill. */
+  --offline: #475467; /* Device offline / technical state. Always with the Wi-Fi-off icon. */
+  --offline-tint: #eaedf1; /* Offline tag and note background. */
+  --focus: #0a6b63; /* 2px focus ring, 2px offset. */
+  --shadow-pop: 0 8px 24px rgba(15,31,27,0.12), 0 1px 2px rgba(15,31,27,0.08); /* Toasts, menus, dialogs. */
+}
+[data-theme="night"] {
+  --bg: #0b1412;
+  --surface: #121d1a;
+  --sunken: #0e1816;
+  --raised: #1a2824;
+  --line: #2a3b36;
+  --line-strong: #6a847c;
+  --ink: #e3ede9;
+  --ink-muted: #9db3ac;
+  --primary: #5cc8ba;
+  --primary-hover: #7fd6ca;
+  --primary-tint: #123a35;
+  --on-primary: #062420;
+  --ok: #6fcf97;
+  --ok-tint: #12301f;
+  --caution: #f2be5c;
+  --caution-fill: #f2be5c;
+  --caution-tint: #33270c;
+  --on-caution: #2b1d00;
+  --critical: #ff8f85;
+  --critical-fill: #c42b22;
+  --critical-tint: #3a1412;
+  --on-critical: #ffffff;
+  --offline: #a9b5c3;
+  --offline-tint: #1c232b;
+  --focus: #7fd6ca;
+  --shadow-pop: 0 8px 24px rgba(0,0,0,0.5);
+}
+:root {
+  --space-1: 4px; /* Icon to text inside chips. */
+  --space-2: 8px; /* Between related items. */
+  --space-3: 12px; /* Row inner gaps. */
+  --space-4: 16px; /* Phone page padding, panel padding. */
+  --space-5: 24px; /* Tablet page padding, between panels. */
+  --space-6: 32px; /* Desktop section gaps. */
+  --space-7: 48px; /* Desktop page side padding. */
+  --space-8: 64px; /* Large empty states. */
+  --radius-s: 4px; /* Priority lamps, skeleton bars. */
+  --radius-m: 8px; /* Buttons, inputs, banners. */
+  --radius-l: 12px; /* Panels. */
+  --radius-pill: 999px; /* Tags, level bars, switches. */
+  --dur-fast: 150ms; /* Hover, press, focus. */
+  --dur-base: 200ms; /* Switch, tab change. */
+  --dur-slow: 300ms; /* Panel expand. Nothing longer. */
+  --alarm-high-period: 500ms; /* High priority lamp: 2 Hz flash, 50% on. */
+  --alarm-medium-period: 2000ms; /* Medium priority lamp: 0.5 Hz flash, 50% on. */
+  --touch: 44px; /* Minimum height/width of anything tappable. */
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --text-title-xl: 600 36px/40px var(--font-display); /* Page title on desktop. Fraunces with SOFT 0, WONK 0 so it stays upright and plain. */
+  --text-title-l: 600 28px/34px var(--font-display); /* Page title on phone; bed name on bed detail. */
+  --text-title-m: 600 22px/28px var(--font-display); /* Panel titles. */
+  --text-body: 400 16px/24px var(--font-sans); /* Default text. Inputs use it too (16px stops iOS zoom). */
+  --text-body-strong: 600 16px/24px var(--font-sans); /* Alarm reasons, values in lists. */
+  --text-small: 400 14px/20px var(--font-sans); /* Secondary lines, table cells. */
+  --text-label: 600 13px/16px var(--font-sans); /* Labels above readouts. */
+  --text-caption: 400 12px/16px var(--font-sans); /* Meta, freshness, table headers. Never for values. */
+  --text-num-xl: 600 48px/52px var(--font-sans); /* Hero value on bed detail. Tabular figures. */
+  --text-num-l: 600 32px/36px var(--font-sans); /* Secondary live values. */
+  --text-num-m: 600 22px/28px var(--font-sans); /* Timers, vitals in rows. */
+}
+.title-xl {
+  font-family: var(--font-display);
+  font-size: 36px;
+  line-height: 40px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.title-l {
+  font-family: var(--font-display);
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.title-m {
+  font-family: var(--font-display);
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body-strong {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.small {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.label {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.caption {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.num-xl {
+  font-family: var(--font-sans);
+  font-size: 48px;
+  line-height: 52px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.num-l {
+  font-family: var(--font-sans);
+  font-size: 32px;
+  line-height: 36px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.num-m {
+  font-family: var(--font-sans);
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
