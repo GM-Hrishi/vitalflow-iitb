@@ -103,3 +103,11 @@ No hardware tonight: no board-test stops after Phase 2 or 4. Run Phases 3, 4, 5,
 - CONTRACT.md: infusion `updatedAt` may be 0 (never changed).
 - Verified: sync_merge_test 38/0, menu 75/0 (+1 hold-while-editing case), infusion 41/0, wifi_select 16/0, rules 55/0; compile OK both secrets variants (1,211,247 B / 1,211,235 B).
 - Board/database-only: everything in the first bullet, plus hold-while-editing on the TFT and the "about 5 s" round trip.
+
+### Phase 5 (2026-12-03 IST) - firmware agent, done (PC + compile only)
+- `State.vitalsOn` (NVS `vfvit`/`on`, default true), separate from `maxConnected` so "off" never looks like a fault. Off: vitalsTask calls `particleSensor.shutDown()`, clears finger/HR/SpO2 and keeps `maxConnected` false, so every existing vitals alarm, the rules engine inputs, history HR/SpO2 and the ML fields are gated off by the code already in place; rows read grey "off"; no PULSE-OX OFFLINE banner; live JSON `vitalsOn:false`, `signal:"off"`, `finger:false`, no HR fields. On again: `wakeUp()` then the normal `maxStart()` retry.
+- TFT: Vitals item shows on/off; OK opens "Turn vitals OFF?/ON?" (No preselected, long OK cancels; counts as an edit screen for hold-while-editing). The Phase 2 Vitals info placeholder is replaced (menu_test loop adjusted, +4 cases).
+- Web: control/<bed>/vitalsOn {v, updatedAt} through the Phase 4 merge (stamp key `vit`). Serial `vitals on|off`; `sync status` prints the vitals stamps. Changes are stamped only when the value really changes.
+- `sim regular|irregular|unresponsive` do nothing while vitals are off (the task is parked).
+- Verified: menu 78/0, sync_merge 38/0 (vitalsOn parsing was already covered), infusion 41/0, wifi_select 16/0, rules 55/0; compile OK both secrets variants (1,213,415 B / 1,213,447 B).
+- Board-only: real sensor shutdown/wake on I2C, the TFT rows, web toggle round trip.

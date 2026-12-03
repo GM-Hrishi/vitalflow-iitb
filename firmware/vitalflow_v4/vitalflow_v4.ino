@@ -15,6 +15,8 @@
  *                     via infusion_store.h), Infusion screen, Home footer
  *   wifi_select.h     Wi-Fi list and choice among the saved networks (netTask
  *                     scans and connects; last good network in NVS "vfwifi")
+ *   vitals on/off     NVS "vfvit": off shuts the MAX30102 down, no HR/SpO2,
+ *                     no vitals alarms, rows read "off" (TFT, serial, web)
  *   sync_merge.h      website sync: netTask polls control/<bed> every 4 s,
  *                     loop() applies newer copies (last write wins), the live
  *                     PUT mirrors infusion, wifiSsid, rssi (stamps: sync_store.h)
@@ -224,6 +226,7 @@ struct State {
   float flowMlPerHr;
   // pulse oximeter
   bool maxConnected;
+  bool vitalsOn;         // false: switched off on purpose (not a fault), sensor shut down
   bool finger;
   int hr;
   bool hrValid;
@@ -272,7 +275,7 @@ char wifiLastGood[33] = "";        // NVS "vfwifi"/"last"; written by loop()
 
 // Website sync (sync_merge.h). netTask fills the inbox under LOCK; loop() owns
 // the stamps and applies the inbox.
-SyncMeta metaInf = {}, metaCfg = {};
+SyncMeta metaInf = {}, metaCfg = {}, metaVit = {};
 ControlSnapshot ctlInbox, ctlLast;  // newest unapplied poll / newest poll (for "sync status")
 bool ctlFresh = false;
 int ctlLastCode = 0;                // HTTP code of the last poll
@@ -726,8 +729,36 @@ void vitalsTask(void *) {
     prevAlgoHr = lastSpo2 = pendingSpo2 = 0;
   };
 
+  bool wasOff = false;
   for (;;) {
     uint32_t now = millis();
+
+    // Vitals switched off: sensor in low-power shutdown, nothing measured.
+    bool on;
+    LOCK();
+    on = g.vitalsOn;
+    UNLOCK();
+    if (!on) {
+      if (connected) {
+        particleSensor.shutDown();
+        connected = false;
+        fingerRemoved();
+        onRun = offRun = 0;
+        Serial.println("MAX30102 switched off (vitals off).");
+      }
+      clearVitals();
+      LOCK();
+      g.maxConnected = false;
+      UNLOCK();
+      wasOff = true;
+      vTaskDelay(pdMS_TO_TICKS(200));
+      continue;
+    }
+    if (wasOff) {
+      wasOff = false;
+      particleSensor.wakeUp();  // maxStart() below resets and configures it again
+      lastRetry = now - 2000;
+    }
 
     if (!connected) {
       clearVitals();
@@ -1041,8 +1072,10 @@ int buildLiveJson(char *body, size_t cap) {
     (s.hxConnected && s.tared) ? "true" : "false", s.wifi ? "true" : "false",
     (unsigned long)logbook.backlog());
   // Always say why HR/SpO2 may be missing, so the dashboard need not guess.
-  jsonAppend(body, cap, len, ",\"finger\":%s,\"signal\":\"%s\"",
-             s.finger ? "true" : "false", signalName(s.maxConnected ? s.signal : SIG_OFFLINE));
+  jsonAppend(body, cap, len, ",\"finger\":%s,\"signal\":\"%s\",\"vitalsOn\":%s",
+             s.finger ? "true" : "false",
+             !s.vitalsOn ? "off" : signalName(s.maxConnected ? s.signal : SIG_OFFLINE),
+             s.vitalsOn ? "true" : "false");
   if (s.maxConnected && s.hrValid) jsonAppend(body, cap, len, ",\"heartRate\":%d", s.hr);
   if (s.maxConnected && s.spo2Valid) jsonAppend(body, cap, len, ",\"spo2\":%d", s.spo2);
   jsonAppend(body, cap, len, ",\"fluidMl\":%.1f,\"capacityMl\":%.1f", s.fluidMl, s.capacityMl);
@@ -1486,7 +1519,10 @@ void updateDisplayAndAlarms() {
   // Vitals rows
   bool hrBad = s.hrValid && (s.hr < HR_LOW || s.hr > HR_HIGH);
   bool spo2Bad = s.spo2Valid && s.spo2 < SPO2_LOW;
-  if (!s.maxConnected) {
+  if (!s.vitalsOn) {
+    drawRow(2, ROW_HR_Y, "off", COLOR_GREY);
+    drawRow(3, ROW_SPO2_Y, "off", COLOR_GREY);
+  } else if (!s.maxConnected) {
     drawRow(2, ROW_HR_Y, "Not connected", ST77XX_RED);
     drawRow(3, ROW_SPO2_Y, "Not connected", ST77XX_RED);
   } else if (!s.finger) {
@@ -1574,7 +1610,7 @@ void updateDisplayAndAlarms() {
   else if (s.maxConnected && s.ml.hrOutOfRange) drawBanner("HR OUTSIDE PATIENT RANGE", ST77XX_ORANGE);
   else if (flowOffHeld) drawBanner(flowHigh ? "FLOW ABOVE ORDER" : "FLOW BELOW ORDER", ST77XX_ORANGE);
   else if (s.percent < s.cfg.lowPct) drawBanner("LOW VOLUME", ST77XX_ORANGE);
-  else if (!s.maxConnected) drawBanner("PULSE-OX OFFLINE", ST77XX_ORANGE);
+  else if (!s.maxConnected && s.vitalsOn) drawBanner("PULSE-OX OFFLINE", ST77XX_ORANGE);
   else if (!s.wifi) drawBanner("NO WIFI - AP 192.168.4.1", ST77XX_ORANGE);
   else drawBanner("STATUS: OK", ST77XX_GREEN);
 }
@@ -1658,6 +1694,12 @@ void drawMenuRow(uint8_t item, const Config &live) {
     menuValueText(item, editing ? menu.editValue : configGet(live, field), value, sizeof(value));
     tft.setCursor(158 - 6 * strlen(value), y + 1);
     tft.print(value);
+  } else if (item == ITEM_VITALS) {
+    LOCK();
+    bool on = g.vitalsOn;
+    UNLOCK();
+    tft.setCursor(158 - 6 * (on ? 2 : 3), y + 1);
+    tft.print(on ? "on" : "off");
   } else if (item == ITEM_INFUSION) {
     const char *state = infStateName(inf.state);
     tft.setCursor(158 - 6 * strlen(state), y + 1);
@@ -1889,6 +1931,22 @@ void drawMenu(const Config &live, const char *ip, bool forceAll) {
     drawMenuTitle("Infusion", "hold OK=back");
     drawInfStatus(true);
     for (uint8_t r = 0; r < INF_ROW_COUNT; r++) drawInfRow(r);
+  } else if (menu.screen == MENU_CONFIRM_VITALS) {
+    LOCK();
+    bool on = g.vitalsOn;
+    UNLOCK();
+    drawMenuTitle("Vitals", "");
+    if (on) {
+      drawMenuLine(16, "Turn vitals OFF?", ST77XX_WHITE);
+      drawMenuLine(28, "Heart rate and SpO2 stop,", COLOR_GREY);
+      drawMenuLine(38, "with their alarms. The", COLOR_GREY);
+      drawMenuLine(48, "drip keeps being watched.", COLOR_GREY);
+    } else {
+      drawMenuLine(16, "Turn vitals ON?", ST77XX_WHITE);
+      drawMenuLine(28, "Pulse oximeter restarts.", COLOR_GREY);
+    }
+    drawMenuLine(62, menu.confirmYes ? "UP/DOWN: > YES" : "UP/DOWN: > NO", ST77XX_YELLOW);
+    drawMenuLine(72, "OK to confirm", COLOR_GREY);
   } else if (menu.screen == MENU_CONFIRM_RESET) {
     drawMenuTitle("Reset course", "");
     drawMenuLine(16, "Start a new infusion?", ST77XX_WHITE);
@@ -1899,11 +1957,7 @@ void drawMenu(const Config &live, const char *ip, bool forceAll) {
     drawMenuLine(72, "OK to confirm", COLOR_GREY);
   } else if (menu.screen == MENU_INFO) {
     drawMenuTitle(MENU_LABELS[menu.selected], "OK=back");
-    if (menu.selected == ITEM_VITALS) {
-      drawMenuLine(16, "Pulse oximeter: on", ST77XX_WHITE);
-      drawMenuLine(28, "On/off switch: next", COLOR_GREY);
-      drawMenuLine(38, "update", COLOR_GREY);
-    } else if (menu.selected == ITEM_BP) {
+    if (menu.selected == ITEM_BP) {
       drawMenuLine(16, "Off", ST77XX_WHITE);
       drawMenuLine(28, "Experimental trend", COLOR_GREY);
       drawMenuLine(38, "indicator, not a", COLOR_GREY);
@@ -2021,6 +2075,23 @@ void serviceInfusion() {
   }
 }
 
+// Vitals on/off from the TFT, serial or the web. Saved in NVS "vfvit".
+// True when it changed.
+bool setVitals(bool on, const char *from) {
+  LOCK();
+  bool was = g.vitalsOn;
+  g.vitalsOn = on;
+  UNLOCK();
+  if (was == on) return false;
+  Preferences p;
+  if (p.begin("vfvit", false)) {
+    p.putBool("on", on);
+    p.end();
+  }
+  Serial.printf("Vitals %s (%s)\n", on ? "ON" : "OFF", from);
+  return true;
+}
+
 void printSyncStatus() {
   ControlSnapshot r;
   int code;
@@ -2034,6 +2105,11 @@ void printSyncStatus() {
                 (unsigned long)inf.rev, (unsigned long long)metaInf.updatedAt, metaInf.byWeb ? "web" : "device",
                 metaInf.pending ? " (pending NTP)" : "", (unsigned long long)metaCfg.updatedAt,
                 metaCfg.byWeb ? "web" : "device", metaCfg.pending ? " (pending NTP)" : "");
+  Serial.printf("SYNC local  vitalsOn=%d updatedAt=%llu by=%s%s | remote vitalsOn %s updatedAt=%llu\n", g.vitalsOn,
+                (unsigned long long)metaVit.updatedAt, metaVit.byWeb ? "web" : "device",
+                metaVit.pending ? " (pending NTP)" : "",
+                !r.vitalsOn.present ? "absent" : !r.vitalsOn.valid ? "INVALID" : r.vitalsOn.v ? "true" : "false",
+                (unsigned long long)r.vitalsOn.updatedAt);
   Serial.printf("SYNC remote last GET %d, %lus ago | infusion %s rev=%lu updatedAt=%llu | cfg %s updatedAt=%llu\n",
                 code, (unsigned long)(ago / 1000),
                 !r.inf.present ? "absent" : r.inf.valid ? infStateName(r.inf.state) : "INVALID", (unsigned long)r.inf.rev,
@@ -2071,9 +2147,9 @@ void serviceSync() {
 
   uint64_t epoch = epochNowOrZero();
   if (epoch) {
-    SyncMeta *metas[] = {&metaInf, &metaCfg};
-    const char *keys[] = {"inf", "cfg"};
-    for (uint8_t i = 0; i < 2; i++) {
+    SyncMeta *metas[] = {&metaInf, &metaCfg, &metaVit};
+    const char *keys[] = {"inf", "cfg", "vit"};
+    for (uint8_t i = 0; i < 3; i++) {
       if (!metas[i]->pending) continue;
       bool approx;
       int64_t bootEpoch = metas[i]->pendingBoot == logbook.boot ? 0 : logbook.bootEpoch(metas[i]->pendingBoot, approx);
@@ -2113,6 +2189,16 @@ void serviceSync() {
         UNLOCK();
         drawMenu(live, "", true);
       }
+    }
+    if (c.vitalsOn.present && !c.vitalsOn.valid) {
+      static uint64_t warnedVit = 1;
+      if (warnedVit != c.vitalsOn.updatedAt) Serial.println("control/vitalsOn ignored: missing or invalid field");
+      warnedVit = c.vitalsOn.updatedAt;
+    }
+    if (c.vitalsOn.valid && remoteIsNewer(c.vitalsOn.updatedAt, 0, metaVit, 0, false)) {
+      setVitals(c.vitalsOn.v, "web");
+      syncTakeRemote(metaVit, c.vitalsOn.updatedAt);
+      syncMetaSave("vit", metaVit);
     }
     if (c.cfg.valid && remoteIsNewer(c.cfg.updatedAt, 0, metaCfg, 0, false)) {
       applyRemoteCfg(c.cfg);
@@ -2155,6 +2241,13 @@ void serviceMenu() {
   else if (out.infAction == INF_ACT_RESET) inf.reset();
   if (out.infSave && !inf.setField(out.infField, out.infValue, millis()))
     Serial.printf("Infusion edit rejected: field %u value %u\n", out.infField, out.infValue);
+
+  if (out.toggleVitals) {
+    LOCK();
+    bool on = g.vitalsOn;
+    UNLOCK();
+    if (setVitals(!on, "TFT")) stampLocal(metaVit, "vit");
+  }
 
   // Wi-Fi screen requests; netTask does the work.
   if (out.wifiOpened || out.wifiRescan) {
@@ -2317,6 +2410,16 @@ void setup() {
   printInfusion("loaded");
   syncMetaLoad("inf", metaInf);
   syncMetaLoad("cfg", metaCfg);
+  syncMetaLoad("vit", metaVit);
+  {
+    Preferences p;
+    g.vitalsOn = true;  // default: on
+    if (p.begin("vfvit", true)) {
+      g.vitalsOn = p.getBool("on", true);
+      p.end();
+    }
+    if (!g.vitalsOn) Serial.println("Vitals are OFF (menu Vitals, serial 'vitals on' or the website to switch on).");
+  }
   setupLoadCell();
   showBootStatus("Storage", "Mounting offline log...");
   logbook.begin();
@@ -2373,7 +2476,8 @@ void calibrate(bool empty) {
                 calEmptyG, calFullG, (calFullG - calEmptyG) / FLUID_DENSITY_G_PER_ML);
 }
 
-// Serial commands: "sim regular|irregular|unresponsive|off", "baseline reset", "inf show", "sync status".
+// Serial commands: "sim regular|irregular|unresponsive|off", "baseline reset", "inf show", "sync status",
+// "vitals on|off".
 void serviceSerial() {
   static String line;
   while (Serial.available()) {
@@ -2398,6 +2502,9 @@ void serviceSerial() {
     else if (line == "raw off") rawStream = false;
     else if (line == "inf show") printInfusion("now");
     else if (line == "sync status") printSyncStatus();
+    else if (line == "vitals on" || line == "vitals off") {
+      if (setVitals(line == "vitals on", "serial")) stampLocal(metaVit, "vit");
+    }
     if (line.length()) Serial.printf("cmd '%s' -> sim=%u\n", line.c_str(), simMode);
     line = "";
   }

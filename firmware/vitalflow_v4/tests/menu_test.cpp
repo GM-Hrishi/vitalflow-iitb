@@ -22,7 +22,7 @@ struct Sim {
   Infusion inf;
   bool opened = false, closed = false, timedOut = false, factoryReset = false;
   int saves = 0, infSaves = 0, runs = 0, doses = 0, resets = 0;
-  int wifiOpens = 0, wifiRescans = 0, wifiPick = -1;
+  int wifiOpens = 0, wifiRescans = 0, wifiPick = -1, vitalsToggles = 0;
   ConfigField savedField = CF_RX;
   uint16_t savedValue = 0;
 
@@ -48,6 +48,7 @@ struct Sim {
       if (out.wifiOpened) wifiOpens++;
       if (out.wifiRescan) wifiRescans++;
       if (out.wifiPick >= 0) wifiPick = out.wifiPick;
+      if (out.toggleVitals) vitalsToggles++;
     }
   }
   void idle(uint32_t ms) { run(ms, false, false, false); }
@@ -245,7 +246,7 @@ int main() {
   {
     Sim s;
     s.open();
-    for (uint8_t item : {ITEM_VITALS, ITEM_BP, ITEM_EVENTS}) {
+    for (uint8_t item : {ITEM_BP, ITEM_EVENTS}) {
       while (s.menu.selected != item) s.clickDown();
       s.clickSelect();
       bool opened = s.menu.screen == MENU_INFO;
@@ -282,6 +283,23 @@ int main() {
     check("a shorter list clamps the selection to Scan again", s.menu.wifiRow == 2 && s.wifiRescans == 2);
     s.longSelect();
     check("long SELECT leaves the Wi-Fi screen", s.menu.screen == MENU_LIST && s.menu.selected == ITEM_WIFI);
+  }
+  // ---- Vitals toggle (Phase 5)
+  {
+    Sim s;
+    s.open();
+    while (s.menu.selected != ITEM_VITALS) s.clickDown();
+    s.clickSelect();
+    check("Vitals asks first, with No selected", s.menu.screen == MENU_CONFIRM_VITALS && !s.menu.confirmYes && s.menu.isEditing());
+    s.clickSelect();
+    check("confirming No changes nothing", s.vitalsToggles == 0 && s.menu.screen == MENU_LIST);
+    s.clickSelect();
+    s.longSelect();
+    check("long SELECT cancels the vitals question", s.vitalsToggles == 0 && s.menu.screen == MENU_LIST);
+    s.clickSelect();
+    s.clickUp();
+    s.clickSelect();
+    check("confirming Yes toggles vitals once", s.vitalsToggles == 1 && s.menu.screen == MENU_LIST && s.menu.selected == ITEM_VITALS);
   }
   // ---- hold-while-editing (Phase 4)
   {

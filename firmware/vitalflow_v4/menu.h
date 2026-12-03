@@ -34,8 +34,9 @@ enum MenuScreen : uint8_t {
   MENU_INFUSION,       // the Infusion screen (rows below)
   MENU_INF_EDIT,       // editing one Infusion value
   MENU_CONFIRM_RESET,  // "Reset infusion course?"
-  MENU_INFO,           // Vitals, BP estimate, Events: read-only for now
-  MENU_WIFI            // scanned networks, then "Scan again"
+  MENU_INFO,           // BP estimate, Events: read-only for now
+  MENU_WIFI,           // scanned networks, then "Scan again"
+  MENU_CONFIRM_VITALS  // "Turn vitals off/on?"
 };
 
 enum MenuItem : uint8_t {
@@ -174,6 +175,7 @@ struct MenuOutput {
   bool wifiOpened = false;    // the Wi-Fi screen opened: start a scan
   int8_t wifiPick = -1;       // the user picked this network row
   bool wifiRescan = false;    // the user picked "Scan again"
+  bool toggleVitals = false;  // the user confirmed switching vitals off or on
 };
 
 struct MenuEngine {
@@ -196,7 +198,7 @@ struct MenuEngine {
   // A value or a yes/no is being chosen: website changes wait until it closes.
   bool isEditing() const {
     return screen == MENU_EDIT || screen == MENU_INF_EDIT || screen == MENU_CONFIRM_DEFAULTS ||
-           screen == MENU_CONFIRM_RESET;
+           screen == MENU_CONFIRM_RESET || screen == MENU_CONFIRM_VITALS;
   }
 
   void tick(uint32_t now, bool upLevel, bool downLevel, bool selectLevel, const Config &live, MenuOutput &out,
@@ -261,6 +263,16 @@ struct MenuEngine {
       case MENU_INFUSION: tickInfusion(selShort, course, out); break;
       case MENU_WIFI: tickWifi(selShort, out); break;
       case MENU_INF_EDIT: tickInfEdit(now, selShort, course, out); break;
+      case MENU_CONFIRM_VITALS:
+        if (up.pressed || down.pressed) {
+          confirmYes = !confirmYes;
+          out.changed = true;
+        }
+        if (selShort) {
+          out.toggleVitals = confirmYes;
+          showList(out);
+        }
+        break;
       case MENU_CONFIRM_RESET:
         if (up.pressed || down.pressed) {
           confirmYes = !confirmYes;
@@ -318,7 +330,10 @@ struct MenuEngine {
       wifiRow = wifiTop = 0;
       screen = MENU_WIFI;
       out.wifiOpened = true;
-    } else if (selected == ITEM_VITALS || selected == ITEM_BP || selected == ITEM_EVENTS) {
+    } else if (selected == ITEM_VITALS) {
+      confirmYes = false;  // switching vitals off stops their alarms: ask first, No selected
+      screen = MENU_CONFIRM_VITALS;
+    } else if (selected == ITEM_BP || selected == ITEM_EVENTS) {
       screen = MENU_INFO;
     } else if (selected == ITEM_SHOW_IP) {
       screen = MENU_SHOW_IP;
