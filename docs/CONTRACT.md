@@ -76,6 +76,8 @@ Written by the device, append-only; the key is the epoch ms when the event start
 | `expectedFlow` | number | 0–999 mL/hr | Optional. The order (`rxMlHr`) at the time; 0 if none. |
 | `approxTime` | bool | | Present and `true` only when the time is estimated. |
 
+One event per episode: the same type is raised again only after the condition has cleared (a stalled episode ends once flow has been back for 30 s, or at once when the infusion is paused or the bottle is removed or empty). `peakFlow` is sent for `fast` and `slow` only. A `stalled` event comes several minutes after a real stop: the flow estimate needs up to its 300 s window to reach zero, then the 180 s hold runs.
+
 Events raised while offline are kept on the unit's flash and uploaded when the network returns.
 
 ## Conflict rule

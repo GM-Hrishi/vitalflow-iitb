@@ -17,6 +17,11 @@
  *                     scans and connects; last good network in NVS "vfwifi")
  *   vitals on/off     NVS "vfvit": off shuts the MAX30102 down, no HR/SpO2,
  *                     no vitals alarms, rows read "off" (TFT, serial, web)
+ *   flow_estimate.h   the regression flow estimate, moved out of this file
+ *                     unchanged so it can be PC-tested (feeds the flow alarms)
+ *   flow_events.h     unusual flow events (fast, slow, stalled, jump): banner,
+ *                     sound, Events screen, events_log.h on FFat, uploaded to
+ *                     events/<bed>; serial "flow sim ..." injects test input
  *   sync_merge.h      website sync: netTask polls control/<bed> every 4 s,
  *                     loop() applies newer copies (last write wins), the live
  *                     PUT mirrors infusion, wifiSsid, rssi (stamps: sync_store.h)
@@ -107,6 +112,8 @@
 #include "menu.h"
 #include "infusion_store.h"
 #include "sync_store.h"
+#include "flow_estimate.h"
+#include "flow_events.h"
 #include <sys/time.h>
 
 // ================= Pins (locked, all tested) =================
@@ -164,14 +171,11 @@ const uint8_t HX_TARE_SAMPLES = 20;          // ~2 s at 10.9 sps
 const uint8_t HX_MEDIAN_N = 5;
 const uint8_t HX_DISCARD_AFTER_RECONNECT = 3;
 
-const uint16_t FLOW_WINDOW_S = 300;          // regression window: 5 min so ward-speed drips (~60 mL/hr) register
-const uint16_t FLOW_MIN_POINTS = 10;         // need 10 s of data before reporting flow
+// FLOW_WINDOW_S, FLOW_MIN_POINTS, FLOW_MIN_DROP_G, FLOW_HOLD_MS: flow_estimate.h.
 // Weight change over the window smaller than this is drift, not flow.
 // Drift test: a still, empty (rigid) bottle wandered 7.3..17.5 g in 90 s.
 // With a 120 s window this hides flows below ~240 mL/hr on the current rig.
 const float FLOW_NOISE_G = 8.0f;            // (old fixed gate, kept for reference)
-const float FLOW_MIN_DROP_G = 1.5f;          // smallest drop counted as flow in any window
-const uint32_t FLOW_HOLD_MS = 30000;         // keep the last real rate this long while still draining
 // Measured: right after hanging, the reading settles/creeps by several grams,
 // which the regression saw as ~400 mL/hr. Ignore that period.
 const uint32_t BOTTLE_SETTLE_MS = 10000;
@@ -260,6 +264,8 @@ struct State {
 State g = {};
 bool cfgWarning = false;  // NVS read or write failed: shown small on the TFT
 Infusion inf;             // infusion course: owned by loop() (menu, footer, NVS)
+int8_t bannerEventType = -1;      // last unusual flow event: on the banner for a minute
+uint32_t bannerEventMs = 0;
 
 // Wi-Fi (wifi_select.h). netTask owns scanning and connecting; the Wi-Fi screen
 // only sets the requests and reads the list. All of it under LOCK.
@@ -286,6 +292,8 @@ volatile bool baselineResetRequested = false;
 volatile uint32_t beatDetections = 0; // debug: beat detector hits
 volatile bool rawStream = false;       // serial "raw on": R,<idx>,<ir>,<red>,<beat>,<moving> per sample
 OfflineLog logbook;                 // 1 Hz flash log + history backfill
+#include "events_log.h"
+EventsLog eventsLog;                // unusual flow events (flow_events.h)
 #include "local_web.h"              // hotspot dashboard (needs logbook)
 SemaphoreHandle_t stateMutex;
 
@@ -397,17 +405,13 @@ uint8_t zeroRun = 0;
 uint8_t discardLeft = 0;
 uint32_t lastReadyMs = 0;
 
-float flowT[FLOW_WINDOW_S];   // seconds since flowT0
-float flowW[FLOW_WINDOW_S];   // fluid grams
-uint16_t flowCount = 0, flowPos = 0;
-uint32_t flowT0 = 0, lastFlowSampleMs = 0;
+FlowEstimator flowEst;        // flow_estimate.h
+uint32_t lastFlowSampleMs = 0;
 float lastFlowGross = NAN;
 uint32_t settleUntilMs = 0;
 
 void resetFlow() {
-  flowCount = 0;
-  flowPos = 0;
-  flowT0 = millis();
+  flowEst.clear(millis());
   lastFlowGross = NAN;
   settleUntilMs = millis() + BOTTLE_SETTLE_MS;
 }
@@ -435,73 +439,6 @@ void markHxOffline(const char *why) {
   medPos = 0;
   zeroRun = 0;
   resetFlow();
-}
-
-// Least-squares slope of fluid grams vs time over the window, in g/s.
-// Least-squares slope (g/s) and its standard error over the newest k points.
-bool slopeOver(uint16_t k, float &slope, float &se) {
-  if (k < 5 || k > flowCount) return false;
-  float st = 0, sw = 0;
-  for (uint16_t i = 0; i < k; i++) {
-    uint16_t j = (flowPos + FLOW_WINDOW_S - k + i) % FLOW_WINDOW_S;
-    st += flowT[j];
-    sw += flowW[j];
-  }
-  float mt = st / k, mw = sw / k, stt = 0, stw = 0;
-  for (uint16_t i = 0; i < k; i++) {
-    uint16_t j = (flowPos + FLOW_WINDOW_S - k + i) % FLOW_WINDOW_S;
-    stt += (flowT[j] - mt) * (flowT[j] - mt);
-    stw += (flowT[j] - mt) * (flowW[j] - mw);
-  }
-  if (stt <= 0) return false;
-  slope = stw / stt;
-  float ss = 0;
-  for (uint16_t i = 0; i < k; i++) {
-    uint16_t j = (flowPos + FLOW_WINDOW_S - k + i) % FLOW_WINDOW_S;
-    float r = flowW[j] - (mw + slope * (flowT[j] - mt));
-    ss += r * r;
-  }
-  se = sqrtf(ss / (k - 2) / stt);
-  return true;
-}
-
-// Flow from the weight trend, as fast as the scale allows: the shortest window
-// (10 s .. 120 s) whose drop is clearly real (slope > 3 standard errors and
-// at least FLOW_MIN_DROP_G) wins. Fast draining shows in ~10 s; slow drips
-// need the longer windows to rise above the scale noise.
-float adaptiveFlowMlPerHr() {
-  static const uint16_t WINDOWS[] = {10, 20, 40, 80, 160, 300};
-  static float lastFlow = 0;
-  static uint32_t lastFlowMs = 0;
-  float longest = 0;  // slope over the longest window available, g/s
-  for (uint16_t k : WINDOWS) {
-    float slope, se;
-    if (!slopeOver(k, slope, se)) break;
-    longest = slope;
-    if (-slope > 3.0f * se && -slope * (k - 1) >= FLOW_MIN_DROP_G) {
-      lastFlow = constrain(-slope * 3600.0f / FLUID_DENSITY_G_PER_ML, 0.0f, 6000.0f);  // up to 100 mL/min
-      lastFlowMs = millis();
-      return lastFlow;
-    }
-  }
-  // A slow drip can dip under the noise test for a few seconds; while the
-  // bottle is still getting lighter, keep the last real rate instead of
-  // flickering to 0. A true stop fails this within FLOW_HOLD_MS.
-  if (lastFlowMs && millis() - lastFlowMs < FLOW_HOLD_MS && longest < 0) return lastFlow;
-  return 0;
-}
-
-float flowSlope() {
-  float n = flowCount, st = 0, sw = 0, stt = 0, stw = 0;
-  for (uint16_t i = 0; i < flowCount; i++) {
-    st += flowT[i];
-    sw += flowW[i];
-    stt += flowT[i] * flowT[i];
-    stw += flowT[i] * flowW[i];
-  }
-  float den = n * stt - st * st;
-  if (den <= 0) return 0;
-  return (n * stw - st * sw) / den;
 }
 
 // What cfg.volumeMl reports while no bottle size has been confirmed.
@@ -595,13 +532,8 @@ void serviceLoadCell() {
       resetFlow();  // bottle removed or replaced: old slope is meaningless
     }
     lastFlowGross = gross;
-    if (present && (int32_t)(now - settleUntilMs) >= 0) {
-      flowT[flowPos] = (now - flowT0) / 1000.0f;
-      flowW[flowPos] = fluidG;
-      flowPos = (flowPos + 1) % FLOW_WINDOW_S;
-      if (flowCount < FLOW_WINDOW_S) flowCount++;
-    }
-    flow = flowCount >= FLOW_MIN_POINTS ? adaptiveFlowMlPerHr() : 0;
+    if (present && (int32_t)(now - settleUntilMs) >= 0) flowEst.add(now, fluidG);
+    flow = flowEst.flowCount >= FLOW_MIN_POINTS ? flowEst.adaptiveFlowMlPerHr(millis(), FLUID_DENSITY_G_PER_ML) : 0;
   }
 
   LOCK();
@@ -1252,6 +1184,9 @@ void netTask(void *) {
   String url = String(DATABASE_URL) + "/beds/" + BED_ID + ".json?auth=" + DATABASE_SECRET;
   String histUrl = String(DATABASE_URL) + "/history/" + BED_ID + ".json?auth=" + DATABASE_SECRET;
   String ctlUrl = String(DATABASE_URL) + "/control/" + BED_ID + ".json?auth=" + DATABASE_SECRET;
+  String evtUrl = String(DATABASE_URL) + "/events/" + BED_ID + ".json?auth=" + DATABASE_SECRET;
+  uint32_t lastEvtFail = 0;
+  int lastLoggedEvt = 0;
   uint32_t lastPoll = 0;
   int lastLoggedPoll = 0;
 
@@ -1333,6 +1268,26 @@ void netTask(void *) {
         if (code > 0) Serial.printf("Firebase PUT -> HTTP %d\n", code);
         else Serial.printf("Firebase PUT failed: %s\n", https.errorToString(code).c_str());
         if (code == 401) Serial.println("401: DATABASE_SECRET is wrong or missing.");
+      }
+    }
+
+    // Unusual flow events kept on flash: a few at a time, keyed by start time.
+    if ((int32_t)(now - liveFirstUntil) >= 0 && now - lastEvtFail > 5000 && eventsLog.backlog()) {
+      String batch;
+      uint32_t endSeq = eventsLog.nextBatch(batch, logbook, 8);
+      if (endSeq) {
+        int code = -1;
+        if (https.begin(client, evtUrl)) {
+          https.addHeader("Content-Type", "application/json");
+          code = https.sendRequest("PATCH", (uint8_t *)batch.c_str(), batch.length());
+          https.end();
+        }
+        if (code == 200) eventsLog.commit(endSeq);
+        else lastEvtFail = now;
+        if (code != lastLoggedEvt) {
+          lastLoggedEvt = code;
+          Serial.printf("Events PATCH -> %d, %lu still waiting\n", code, (unsigned long)eventsLog.backlog());
+        }
       }
     }
 
@@ -1608,6 +1563,8 @@ void updateDisplayAndAlarms() {
   else if (stressed) drawBanner("PATIENT STRESSED", ST77XX_ORANGE);
   else if (s.maxConnected && s.ml.rhythm == RHYTHM_IRREGULAR) drawBanner("IRREGULAR HEARTBEAT", ST77XX_ORANGE);
   else if (s.maxConnected && s.ml.hrOutOfRange) drawBanner("HR OUTSIDE PATIENT RANGE", ST77XX_ORANGE);
+  else if (bannerEventType >= 0 && millis() - bannerEventMs < 60000)
+    drawBanner(String("Unusual flow: ") + flowEventName(bannerEventType), ST77XX_ORANGE);
   else if (flowOffHeld) drawBanner(flowHigh ? "FLOW ABOVE ORDER" : "FLOW BELOW ORDER", ST77XX_ORANGE);
   else if (s.percent < s.cfg.lowPct) drawBanner("LOW VOLUME", ST77XX_ORANGE);
   else if (!s.maxConnected && s.vitalsOn) drawBanner("PULSE-OX OFFLINE", ST77XX_ORANGE);
@@ -1772,6 +1729,35 @@ void drawMenuLine(int y, const String &text, uint16_t color) {
   tft.setTextColor(color);
   tft.setCursor(2, y);
   tft.print(text);
+}
+
+// ---- Events screen: newest first, "hh:mm type duration flow"
+// Clock time is IST (UTC+5:30) when the boot's time is known, else "--:--".
+void drawEvents() {
+  EventRec list[EVT_RECENT];
+  uint8_t n = eventsLog.copyRecent(list);
+  menu.eventRows = n;
+  drawMenuTitle("Events", "OK=back");
+  if (!n) {
+    drawMenuLine(16, "No unusual flow yet.", COLOR_GREY);
+    return;
+  }
+  for (uint8_t row = 0; row < MENU_VISIBLE_ROWS && menu.eventTop + row < n; row++) {
+    const EventRec &r = list[menu.eventTop + row];
+    bool approx;
+    int64_t base = logbook.bootEpoch(r.boot, approx);
+    char when[8] = "--:--";
+    if (base > 0) {
+      int64_t ist = (base + r.upMs) / 1000 + 19800;  // UTC+5:30
+      snprintf(when, sizeof(when), "%02d:%02d%s", (int)(ist / 3600 % 24), (int)(ist / 60 % 60), approx ? "~" : "");
+    }
+    char line[32];
+    if (r.type == FE_FAST || r.type == FE_SLOW)
+      snprintf(line, sizeof(line), "%-6s %-7s %4us %4.0f", when, flowEventName(r.type), r.durationS, r.peak);
+    else
+      snprintf(line, sizeof(line), "%-6s %-7s %4us", when, flowEventName(r.type), r.durationS);
+    drawMenuLine(MENU_ROW_Y + 1 + row * MENU_ROW_H, line, r.type == FE_STALLED || r.type == FE_JUMP ? ST77XX_ORANGE : ST77XX_WHITE);
+  }
 }
 
 // ---- Wi-Fi screen: two status lines, then WIFI_VISIBLE_ROWS rows
@@ -1963,10 +1949,9 @@ void drawMenu(const Config &live, const char *ip, bool forceAll) {
       drawMenuLine(38, "indicator, not a", COLOR_GREY);
       drawMenuLine(48, "measurement. Not in", COLOR_GREY);
       drawMenuLine(58, "this build.", COLOR_GREY);
-    } else {
-      drawMenuLine(16, "Unusual flow events:", ST77XX_WHITE);
-      drawMenuLine(28, "none recorded", COLOR_GREY);
     }
+  } else if (menu.screen == MENU_EVENTS) {
+    drawEvents();
   } else if (menu.screen == MENU_WIFI) {
     if (lastScreen != MENU_WIFI || forceAll) {
       drawMenuTitle("Wi-Fi", "hold OK=back");
@@ -2072,6 +2057,69 @@ void serviceInfusion() {
     saveInfusion("saved");
   } else if (inf.state == INF_RUNNING && millis() - infSavedMs >= INF_SAVE_EVERY_MS) {
     saveInfusion(nullptr);
+  }
+}
+
+// ---- Unusual flow events (flow_events.h)
+enum FlowSim : uint8_t { FSIM_OFF, FSIM_FAST, FSIM_SLOW, FSIM_STALL, FSIM_JUMP };
+uint8_t flowSim = FSIM_OFF;       // serial "flow sim ..."
+uint32_t flowSimStartMs = 0;
+FlowEventDetector flowDet;
+
+void playAlertFlowEvent() {  // medium priority: two mid tones
+  playTone(900, 150);
+  playSilence(120);
+  playTone(900, 150);
+}
+
+// Once a second from loop(). The simulation replaces only the detector's input;
+// the alarms and the live data keep the real readings.
+void serviceFlowEvents() {
+  static uint32_t last = 0;
+  if (millis() - last < 1000) return;
+  last = millis();
+  State s;
+  LOCK();
+  s = g;
+  UNLOCK();
+  FlowInput in = {millis(), s.grossG, s.flowMlPerHr, s.hxConnected && s.tared, s.bottlePresent, s.bottleEmpty,
+                  inf.state == INF_RUNNING, s.cfg.rxMlHr, s.cfg.devPct};
+  if (flowSim != FSIM_OFF) {
+    uint32_t t = millis() - flowSimStartMs;
+    in.hxOk = in.present = true;
+    in.empty = false;
+    if (flowSim == FSIM_FAST) in.flowMlHr = in.rxMlHr * 2.0f;
+    else if (flowSim == FSIM_SLOW) in.flowMlHr = in.rxMlHr * 0.3f + 2.0f;
+    else if (flowSim == FSIM_STALL) {
+      in.flowMlHr = 0;
+      in.running = true;
+    } else if (flowSim == FSIM_JUMP) {
+      // A 25 g bump for one second, once the (simulated) bottle has been stable 10 s.
+      in.grossG = 100.0f + ((t >= 11000 && t < 12000) ? 25.0f : 0.0f);
+      if (t >= 20000) {
+        flowSim = FSIM_OFF;
+        Serial.println("flow sim jump: done (sim off)");
+      }
+    }
+  }
+  FlowEvent ev;
+  if (!flowDet.update(in, ev)) return;
+  EventRec r = {ev.startMs, logbook.boot, ev.type, 0, ev.durationS, ev.expectedFlow, ev.peakFlow};
+  eventsLog.append(r);
+  bannerEventType = ev.type;
+  bannerEventMs = millis();
+  playAlertFlowEvent();
+  Serial.printf("Unusual flow: %s (%us, flow %.1f mL/hr, order %u)%s\n", flowEventName(ev.type), ev.durationS,
+                ev.peakFlow, ev.expectedFlow, flowSim ? " [simulated]" : "");
+}
+
+void printEvents() {
+  EventRec list[EVT_RECENT];
+  uint8_t n = eventsLog.copyRecent(list);
+  Serial.printf("EVENTS %u shown, %lu waiting to upload\n", n, (unsigned long)eventsLog.backlog());
+  for (uint8_t i = 0; i < n; i++) {
+    Serial.printf("  boot %u +%lus %s %us peak %.1f order %u\n", list[i].boot, (unsigned long)(list[i].upMs / 1000),
+                  flowEventName(list[i].type), list[i].durationS, list[i].peak, list[i].expected);
   }
 }
 
@@ -2232,6 +2280,7 @@ void serviceMenu() {
   LOCK();
   menu.wifiRows = wifiListN;
   UNLOCK();
+  if (menu.screen == MENU_EVENTS) menu.eventRows = eventsLog.recentN;
   menu.tick(millis(), digitalRead(BTN_UP) == LOW, digitalRead(BTN_DOWN) == LOW, digitalRead(BTN_SELECT) == LOW, live, out,
             &inf);
 
@@ -2423,6 +2472,7 @@ void setup() {
   setupLoadCell();
   showBootStatus("Storage", "Mounting offline log...");
   logbook.begin();
+  eventsLog.begin(logbook.ok);
   {
     Preferences p;
     if (p.begin("vfwifi", true)) {
@@ -2477,7 +2527,7 @@ void calibrate(bool empty) {
 }
 
 // Serial commands: "sim regular|irregular|unresponsive|off", "baseline reset", "inf show", "sync status",
-// "vitals on|off".
+// "vitals on|off", "flow sim fast|slow|stall|jump|off", "events show".
 void serviceSerial() {
   static String line;
   while (Serial.available()) {
@@ -2502,6 +2552,21 @@ void serviceSerial() {
     else if (line == "raw off") rawStream = false;
     else if (line == "inf show") printInfusion("now");
     else if (line == "sync status") printSyncStatus();
+    else if (line == "events show") printEvents();
+    else if (line.startsWith("flow sim ")) {
+      String what = line.substring(9);
+      uint8_t sim = what == "fast" ? FSIM_FAST : what == "slow" ? FSIM_SLOW : what == "stall" ? FSIM_STALL
+                  : what == "jump" ? FSIM_JUMP : FSIM_OFF;
+      flowSim = sim;
+      flowSimStartMs = millis();
+      LOCK();
+      uint16_t rx = g.cfg.rxMlHr;
+      UNLOCK();
+      if ((sim == FSIM_FAST || sim == FSIM_SLOW) && !rx) Serial.println("flow sim: fast/slow need an order: set Rate mL/hr in the menu");
+      const char *after = sim == FSIM_FAST || sim == FSIM_SLOW ? "event after 60 s"
+                        : sim == FSIM_STALL ? "event after 180 s" : sim == FSIM_JUMP ? "event after about 15 s" : "off";
+      Serial.printf("flow sim %s: %s\n", sim ? what.c_str() : "off", after);
+    }
     else if (line == "vitals on" || line == "vitals off") {
       if (setVitals(line == "vitals on", "serial")) stampLocal(metaVit, "vit");
     }
@@ -2516,6 +2581,7 @@ void loop() {
   serviceMenu();
   serviceInfusion();
   serviceSync();
+  serviceFlowEvents();
   serviceWifiMemory();
   updateDisplayAndAlarms();
   serviceSerial();

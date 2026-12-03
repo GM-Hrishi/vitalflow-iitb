@@ -13,7 +13,7 @@ Resume from the last line marked DONE. Update after each completed step.
 - DONE Phase 2 infusion timer, dose fields, TFT screens 2026-12-03 (PC tests + compile), commit 43aa76c. Board test deferred (amendment 5 revised): see docs/BOARD_TEST.md.
 - DONE Phase 3 Wi-Fi list with saved networks 2026-12-03 (PC tests + compile, not on board), commit a5cc570.
 - DONE Phase 4 two-way sync 2026-12-03 (PC tests + compile only; NEVER run against real Firebase), commit b16c7a4.
-- DONE Phase 5 vitals toggle 2026-12-03 (PC tests + compile only). Commit: hash added after it is made.
-- TODO Phase 6 unusual flow events.
-- TODO Phase 7 BP estimate (flag 0 until 2-6 pass; STOP for model OK).
+- DONE Phase 5 vitals toggle 2026-12-03 (PC tests + compile only), commit 0d0a988.
+- DONE Phase 6 unusual flow events 2026-12-03 (PC tests + compile only). Commit: hash added after it is made.
+- NOT STARTED Phase 7 BP estimate (owner: stop after Phase 6; flag 0 until 2-6 pass on the board; STOP for model OK).
 - Priority if short on time: 2, 3+4, 5, 6, 7.

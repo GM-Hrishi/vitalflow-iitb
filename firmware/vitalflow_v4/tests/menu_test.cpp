@@ -246,7 +246,7 @@ int main() {
   {
     Sim s;
     s.open();
-    for (uint8_t item : {ITEM_BP, ITEM_EVENTS}) {
+    for (uint8_t item : {ITEM_BP}) {
       while (s.menu.selected != item) s.clickDown();
       s.clickSelect();
       bool opened = s.menu.screen == MENU_INFO;
@@ -283,6 +283,26 @@ int main() {
     check("a shorter list clamps the selection to Scan again", s.menu.wifiRow == 2 && s.wifiRescans == 2);
     s.longSelect();
     check("long SELECT leaves the Wi-Fi screen", s.menu.screen == MENU_LIST && s.menu.selected == ITEM_WIFI);
+  }
+  // ---- Events screen (Phase 6)
+  {
+    Sim s;
+    s.open();
+    while (s.menu.selected != ITEM_EVENTS) s.clickDown();
+    s.clickSelect();
+    check("Events opens its screen at the newest event", s.menu.screen == MENU_EVENTS && s.menu.eventTop == 0);
+    s.clickDown();
+    check("a short list does not scroll", s.menu.eventTop == 0);
+    s.menu.eventRows = 12;
+    for (int i = 0; i < 6; i++) s.clickDown();
+    check("12 events scroll down to the last page and stop", s.menu.eventTop == 4);
+    for (int i = 0; i < 6; i++) s.clickUp();
+    check("...and back up to the top and stop", s.menu.eventTop == 0);
+    s.clickSelect();
+    check("OK leaves Events", s.menu.screen == MENU_LIST && s.menu.selected == ITEM_EVENTS && !s.menu.isEditing());
+    s.clickSelect();
+    s.longSelect();
+    check("long OK leaves Events", s.menu.screen == MENU_LIST);
   }
   // ---- Vitals toggle (Phase 5)
   {

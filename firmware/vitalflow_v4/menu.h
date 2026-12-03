@@ -34,9 +34,10 @@ enum MenuScreen : uint8_t {
   MENU_INFUSION,       // the Infusion screen (rows below)
   MENU_INF_EDIT,       // editing one Infusion value
   MENU_CONFIRM_RESET,  // "Reset infusion course?"
-  MENU_INFO,           // BP estimate, Events: read-only for now
+  MENU_INFO,           // BP estimate: read-only for now
   MENU_WIFI,           // scanned networks, then "Scan again"
-  MENU_CONFIRM_VITALS  // "Turn vitals off/on?"
+  MENU_CONFIRM_VITALS, // "Turn vitals off/on?"
+  MENU_EVENTS          // the last unusual flow events, newest first
 };
 
 enum MenuItem : uint8_t {
@@ -187,6 +188,8 @@ struct MenuEngine {
   uint8_t wifiRows = 0;       // networks on the Wi-Fi screen; set by the sketch before tick()
   uint8_t wifiRow = 0;        // selected row; wifiRows = "Scan again"
   uint8_t wifiTop = 0;
+  uint8_t eventRows = 0;      // events on the Events screen; set by the sketch before tick()
+  uint8_t eventTop = 0;       // first visible event
   uint16_t editValue = 0;
   ConfigField editField = CF_RX;
   InfField editInfField = IF_DOSE_ML;
@@ -262,6 +265,18 @@ struct MenuEngine {
         break;
       case MENU_INFUSION: tickInfusion(selShort, course, out); break;
       case MENU_WIFI: tickWifi(selShort, out); break;
+      case MENU_EVENTS:
+        // UP/DOWN scroll the list; OK goes back.
+        if (up.pressed && eventTop > 0) {
+          eventTop--;
+          out.changed = true;
+        }
+        if (down.pressed && eventTop + MENU_VISIBLE_ROWS < eventRows) {
+          eventTop++;
+          out.changed = true;
+        }
+        if (selShort) showList(out);
+        break;
       case MENU_INF_EDIT: tickInfEdit(now, selShort, course, out); break;
       case MENU_CONFIRM_VITALS:
         if (up.pressed || down.pressed) {
@@ -333,7 +348,10 @@ struct MenuEngine {
     } else if (selected == ITEM_VITALS) {
       confirmYes = false;  // switching vitals off stops their alarms: ask first, No selected
       screen = MENU_CONFIRM_VITALS;
-    } else if (selected == ITEM_BP || selected == ITEM_EVENTS) {
+    } else if (selected == ITEM_EVENTS) {
+      eventTop = 0;
+      screen = MENU_EVENTS;
+    } else if (selected == ITEM_BP) {
       screen = MENU_INFO;
     } else if (selected == ITEM_SHOW_IP) {
       screen = MENU_SHOW_IP;
