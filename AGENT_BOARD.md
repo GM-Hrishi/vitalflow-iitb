@@ -110,3 +110,10 @@ Branch `finale/web` (worktree vitalflow-iitb-web). Plan: `docs/WEB_PLAN.md`. No 
 - Verified: build passes; both themes render at 360/768/1280; no console errors; no horizontal scroll. Not real-data tested (no Firebase project).
 - Route pages are skeleton stubs until Phases 3, 4 and 5.
 - SEO items skipped, not applicable (login-less live ward dashboard, noindex): canonical URLs, structured data, sitemap, backlinks, author bio. OG image skipped for now (no image asset; og tags carry title and description); will add a WebP only if time allows.
+
+### Web Phase 2 (2026-12-03 IST) - web agent, done
+- New: `alarms.js` (firmware name to tier, icon, words; vitals off drops vitals alarms; weight sensor offline drops bottle/flow alarms and adds its own medium alarm; a dead unit shows only "Unit offline"), `bedState.js` (receive-time offline, ingest, sort), `mockWard.js` (15 demo beds covering every alarm, infusion state, vitals off, offline), `tests/`. Edited: `reading.js` (full contract), `firebase.js` (control/events paths, `isMockMode`), `constants.js` (`UNIT_OFFLINE_AFTER_MS`), `telemetry.jsx` rewritten (beds/, control/, events/, history/; 10 s unreachable state with retry; no demo fallback when config exists), `package.json` (test script `node --test`).
+- Left untouched and unused (A5): store.js, severity.js, mockBeds.js, alertLog.js, flowExceptions.js, validateBed.js.
+- Offline rule: unit offline when the browser has not seen `lastUpdated` change for 15 s (browser receive time). While the browser itself is disconnected from the database nobody is declared offline, and the clock restarts on reconnect.
+- Verified: `npm test` 37 pass; build passes; provider run in demo mode in headless Chrome (15 beds, sorted, offline bed flips at 15 s). NOT verified: anything against a real database (none exists), the unreachable timeout (checked in Phase 3 with a fake config), real `alarms` payloads.
+- History read uses the browser clock for the start of the 1 h window (`startAt(Date.now() - 1 h)` on 13-digit keys). If the browser clock is far off, the long window is empty and the chart falls back to the live buffer.

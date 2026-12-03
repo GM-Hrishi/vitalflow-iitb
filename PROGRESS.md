@@ -20,5 +20,6 @@ Resume from the last line marked DONE. Update after each completed step.
 
 ## Web (branch finale/web; plan in docs/WEB_PLAN.md)
 - DONE Step 0 2026-12-03 22:15 IST: baseline `npm ci` OK, `npm run build` fails (no index.html). Owner said go for Phases 1 to 6.
-- DONE Phase 1 app shell 2026-12-03 (build OK, contrast script passes both themes, headless Chrome screenshots 360/768/1280 light+night, no console errors). Commit hash: see git log (recorded in the next checkpoint).
-- NEXT Phase 2: live data layer for the device contract.
+- DONE Phase 1 app shell 2026-12-03 (build OK, contrast script passes both themes, headless Chrome screenshots 360/768/1280 light+night, no console errors). Commit 6e3326f.
+- DONE Phase 2 live data layer 2026-12-03 (build OK; npm test 37 pass: every alarm tier, vitals off, offline at 15 s on browser receive time, stale data, clock skew, browser disconnected, ingest, demo ward). Demo mode checked in headless Chrome. Not tested against real Firebase. Commit hash: next checkpoint.
+- NEXT Phase 3: ward overview and bed detail.

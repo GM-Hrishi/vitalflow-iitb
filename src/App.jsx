@@ -2,6 +2,7 @@ import { createBrowserRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 
 import { AppChrome } from './components/AppChrome.jsx'
+import { TelemetryProvider } from './lib/telemetry.jsx'
 import { ErrorPage } from './routes/ErrorPage.jsx'
 
 /** Each route is its own chunk. `lazy` expects the module's `Component` export. */
@@ -21,5 +22,9 @@ const router = createBrowserRouter([
 ])
 
 export default function App() {
-  return <RouterProvider router={router} />
+  return (
+    <TelemetryProvider>
+      <RouterProvider router={router} />
+    </TelemetryProvider>
+  )
 }

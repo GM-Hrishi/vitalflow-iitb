@@ -1,305 +1,230 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { onValue, orderByKey, query, ref, startAt } from 'firebase/database'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { limitToLast, onValue, orderByKey, query, ref, startAt } from 'firebase/database'
 
-import { BEDS_PATH, HISTORY_PATH, ensureSignedIn, isFirebaseConfigured, rtdb } from './firebase.js'
-import { HISTORY_WINDOW_MS, applyFlowStoppedGrace, mergeLoggedHistory, mergeReadings } from './flowHistory.js'
-import { loadAlertLog, saveAlertLog, updateAlertLog } from './alertLog.js'
-import { createSimulator } from './mockBeds.js'
-import { normalizeHistorySample, normalizeReading } from './reading.js'
-import { deriveAlerts, highestActiveAlert, resolveChannel, sortCriticalFirst } from './severity.js'
-import { useWardStore } from './store.js'
-import { SIMULATED_DEVICE } from './validateBed.js'
+import {
+  BEDS_PATH,
+  CONTROL_PATH,
+  EVENTS_PATH,
+  HISTORY_PATH,
+  ensureSignedIn,
+  isMockMode,
+  rtdb,
+} from './firebase.js'
+import { deriveBedState, ingestBeds, resetSeen, sortBeds } from './bedState.js'
+import { mergeLoggedHistory } from './flowHistory.js'
+import { mockBeds, mockEvents, mockHistory } from './mockWard.js'
+import { normalizeEvent, normalizeHistorySample } from './reading.js'
 
 /**
- * Live ward telemetry.
+ * Live ward data. One provider owns every source so all screens agree on what is true.
  *
- * One provider owns every data source so all screens agree on what is true:
- *   - simulated beds tick from the in-browser simulator while simulation mode
- *     is on;
- *   - ESP32 beds come from the Realtime Database under BEDS_PATH, keyed by the
- *     device id the bed was registered with.
- * Both are merged with the ward registry into one bed list, with alerts
- * derived against each bed's own prescribed rate and thresholds.
+ *   beds/<bed>      live reading, replaced by the unit every 300 ms (read only)
+ *   control/<bed>   what the web asked for (the only place the web writes, see control.js)
+ *   events/<bed>    unusual-flow events (read only)
+ *   history/<bed>   logged seconds, used for the longer chart window (read only)
+ *
+ * Mock mode (no Firebase config) feeds made-up beds through the same pipeline.
+ * It is never a fallback: with config present and the database unreachable, the
+ * provider reports `unreachable` and shows no beds.
  */
 
-/** How long "connecting" may last before the dashboard admits it is offline. */
-const CONNECT_GRACE_MS = 8_000
+/** How long the first connection may take before the dashboard says it cannot reach the database. */
+export const CONNECT_TIMEOUT_MS = 10_000
+
+/** The chart shows one hour; there is no point reading more history than that. */
+const HISTORY_READ_MS = 60 * 60 * 1000
+
+/** Most recent events read per bed. */
+const EVENTS_READ_LIMIT = 100
+
+/** Keys that came from the database are used in paths only if they look like plain ids. */
+const SAFE_ID = /^[A-Za-z0-9_-]{1,48}$/
 
 /**
- * @typedef {'not-configured' | 'connecting' | 'connected' | 'offline'} FirebaseConnection
- */
-
-/**
- * @typedef {import('./types.js').BedConfig & Partial<import('./types.js').BedReading> & {
- *   label: string,
- *   reading: import('./types.js').BedReading | null,
- *   simulated: boolean,
- *   paused: boolean,
- *   alerts: import('./types.js').ClinicalAlert[],
- *   channel: import('./types.js').Severity | 'offline',
- *   acknowledged: boolean,
- *   acknowledgedAt: number | null,
- *   history: import('./types.js').FlowSample[],
- * }} WardBed
+ * @typedef {'mock' | 'connecting' | 'ready' | 'unreachable'} DataStatus
+ *   mock: demo data, no config. connecting: waiting for the first bed snapshot.
+ *   ready: live. unreachable: config present but no data within 10 s (or sign-in failed).
  */
 
 const TelemetryContext = createContext(null)
 
+const EMPTY = { readings: {}, history: {}, trackers: {} }
+
 export function TelemetryProvider({ children }) {
-  const { beds: configs, settings, acks } = useWardStore()
-  const [data, setData] = useState({ readings: {}, history: {} })
-  const [simReady, setSimReady] = useState(false)
-  const [devices, setDevices] = useState(/** @type {Record<string, any> | null} */ (null))
-  const [firebase, setFirebase] = useState({
-    /** @type {FirebaseConnection} */
-    connection: isFirebaseConfigured ? 'connecting' : 'not-configured',
-    error: /** @type {string | null} */ (null),
+  const [data, setData] = useState(EMPTY)
+  const [control, setControl] = useState(/** @type {Record<string, any>} */ ({}))
+  const [events, setEvents] = useState(/** @type {Record<string, any[]>} */ ({}))
+  const [conn, setConn] = useState({
+    /** @type {DataStatus} */
+    status: isMockMode ? 'mock' : 'connecting',
+    // False while the browser itself has lost the database: offline detection pauses then.
+    connected: isMockMode,
   })
+  const [attempt, setAttempt] = useState(0)
   const [now, setNow] = useState(() => Date.now())
 
-  const configsRef = useRef(configs)
-  useEffect(() => {
-    configsRef.current = configs
-  }, [configs])
-
-  // One clock for "updated Xs ago" and the staleness check, so every card on
-  // screen ages in step.
+  // One clock for "updated Xs ago" and offline detection, so every row ages in step.
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
 
-  /** Merge fresh readings in, appending to history only when a unit actually published. */
-  const ingest = useCallback((byBedId) => {
-    setData((prev) => mergeReadings(prev, byBedId))
+  // --- Demo data (no config only) ---------------------------------------------
+  useEffect(() => {
+    if (!isMockMode) return undefined
+    const startedAt = Date.now()
+    const tick = () => {
+      const t = Date.now()
+      setData((prev) => ingestBeds(prev, mockBeds(t, startedAt), t))
+    }
+    tick()
+    // Demo trend: about an hour of made-up flow, so the chart has something to draw.
+    const trend = {}
+    for (const [id, raw] of Object.entries(mockBeds(startedAt, startedAt))) {
+      trend[id] = mockHistory(id, raw.flowRateMlPerHr ?? 0, startedAt)
+    }
+    setData((prev) => mergeLoggedHistory(prev, trend))
+    const timer = setInterval(tick, 1000)
+    setEvents(parseEvents(mockEvents(startedAt)))
+    return () => clearInterval(timer)
   }, [])
 
-  // --- Simulation ---------------------------------------------------------
-  const simRef = useRef(/** @type {ReturnType<typeof createSimulator> | null} */ (null))
+  // --- Firebase: sign in, then watch beds/ ---------------------------------------
   useEffect(() => {
-    if (!settings.simulationMode) {
-      setSimReady(false)
-      return undefined
-    }
-    // Kept across toggles so pausing and resuming does not refill every bottle.
-    simRef.current ??= createSimulator({ speed: settings.simSpeed })
-    const sim = simRef.current
-    const run = () =>
-      ingest(sim.tick(configsRef.current.filter((bed) => bed.device === SIMULATED_DEVICE)))
-    run()
-    setSimReady(true)
-    const timer = setInterval(run, 1000)
-    return () => clearInterval(timer)
-    // simSpeed is applied by the effect below without restarting the clock.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.simulationMode, ingest])
-
-  useEffect(() => {
-    simRef.current?.setSpeed(settings.simSpeed)
-  }, [settings.simSpeed])
-
-  // --- Firebase -------------------------------------------------------------
-  useEffect(() => {
-    if (!isFirebaseConfigured || !rtdb) return undefined
+    if (isMockMode || !rtdb) return undefined
     let cancelled = false
     const unsubscribers = []
+    setConn({ status: 'connecting', connected: false })
 
-    const grace = setTimeout(() => {
-      setFirebase((f) => (f.connection === 'connecting' ? { ...f, connection: 'offline' } : f))
-    }, CONNECT_GRACE_MS)
+    const giveUp = setTimeout(() => {
+      setConn((c) => (c.status === 'connecting' ? { ...c, status: 'unreachable' } : c))
+    }, CONNECT_TIMEOUT_MS)
 
     ensureSignedIn().then((result) => {
       if (cancelled) return
       if (!result.ok) {
-        setFirebase({ connection: 'offline', error: result.error ?? 'Could not sign in.' })
+        clearTimeout(giveUp)
+        setConn({ status: 'unreachable', connected: false })
         return
       }
       unsubscribers.push(
         onValue(ref(rtdb, '.info/connected'), (snap) => {
           const connected = snap.val() === true
-          setFirebase((f) => ({
-            error: connected ? null : f.error,
-            // The first `false` is the SDK starting up, not an outage; the
-            // grace timer decides when "connecting" becomes "offline".
-            connection: connected ? 'connected' : f.connection === 'connecting' ? 'connecting' : 'offline',
-          }))
+          setConn((c) => ({ ...c, connected }))
+          if (connected) setData((prev) => ({ ...prev, trackers: resetSeen(prev.trackers, Date.now()) }))
         }),
       )
       unsubscribers.push(
         onValue(
           ref(rtdb, BEDS_PATH),
-          (snap) => setDevices(snap.val() ?? {}),
-          () => setFirebase({ connection: 'offline', error: 'Not permitted to read bed data.' }),
+          (snap) => {
+            clearTimeout(giveUp)
+            setConn((c) => ({ ...c, status: 'ready' }))
+            setData((prev) => ingestBeds(prev, snap.val(), Date.now()))
+          },
+          (error) => {
+            console.error('beds/ read failed', error?.code)
+            clearTimeout(giveUp)
+            setConn((c) => ({ ...c, status: 'unreachable' }))
+          },
         ),
       )
     })
 
     return () => {
       cancelled = true
-      clearTimeout(grace)
+      clearTimeout(giveUp)
       for (const unsubscribe of unsubscribers) unsubscribe()
     }
-  }, [])
+  }, [attempt])
 
-  // Map each device's latest publish onto the bed it is assigned to.
-  useEffect(() => {
-    if (!devices) return
-    const byBedId = {}
-    for (const bed of configs) {
-      if (bed.device === SIMULATED_DEVICE) continue
-      const reading = devices[bed.device]
-      if (reading && typeof reading === 'object') byBedId[bed.id] = normalizeReading(reading, bed.id)
-    }
-    if (Object.keys(byBedId).length > 0) ingest(byBedId)
-  }, [devices, configs, ingest])
+  const retry = useCallback(() => setAttempt((n) => n + 1), [])
 
-  // Each hardware unit's logged seconds (history/<device>), including any it
-  // backfilled after a WiFi outage, so the trend survives a reload and fills
-  // offline gaps at the times they were measured.
-  const hardwareDevices = useMemo(
-    () =>
-      [...new Set(configs.filter((bed) => bed.device !== SIMULATED_DEVICE).map((bed) => bed.device))]
-        .sort()
-        .join('|'),
-    [configs],
+  // --- Firebase: control, events and history for every bed seen ---------------------
+  const bedIds = useMemo(
+    () => Object.keys(data.readings).filter((id) => SAFE_ID.test(id)).sort().join('|'),
+    [data.readings],
   )
-  const [logged, setLogged] = useState(/** @type {Record<string, import('./types.js').FlowSample[]>} */ ({}))
   useEffect(() => {
-    if (!isFirebaseConfigured || !rtdb || !hardwareDevices) return undefined
-    let cancelled = false
+    if (isMockMode || !rtdb || conn.status !== 'ready' || !bedIds) return undefined
     const unsubscribers = []
-    ensureSignedIn().then((result) => {
-      if (cancelled || !result.ok) return
-      // Keys are the epoch ms the unit measured each second at.
-      const since = String(Date.now() - HISTORY_WINDOW_MS)
-      for (const device of hardwareDevices.split('|')) {
-        const recent = query(ref(rtdb, `${HISTORY_PATH}/${device}`), orderByKey(), startAt(since))
-        unsubscribers.push(
-          onValue(
-            recent,
-            (snap) => {
-              const samples = Object.values(snap.val() ?? {})
-                .map((raw) => normalizeHistorySample(raw))
-                .filter(Boolean)
-                .sort((a, b) => a.t - b.t)
-              setLogged((prev) => ({ ...prev, [device]: samples }))
-            },
-            // Not fatal: the live node still drives the dashboard.
-            () => {},
-          ),
-        )
-      }
-    })
+    const since = String(Date.now() - HISTORY_READ_MS)
+    for (const id of bedIds.split('|')) {
+      unsubscribers.push(
+        onValue(
+          ref(rtdb, `${CONTROL_PATH}/${id}`),
+          (snap) => setControl((prev) => ({ ...prev, [id]: snap.val() ?? null })),
+          () => {},
+        ),
+        onValue(
+          query(ref(rtdb, `${EVENTS_PATH}/${id}`), orderByKey(), limitToLast(EVENTS_READ_LIMIT)),
+          (snap) => setEvents((prev) => ({ ...prev, [id]: parseEvents({ [id]: snap.val() })[id] ?? [] })),
+          () => {},
+        ),
+        // Keys are the epoch ms the unit measured each second at. Not fatal if denied: the live buffer still draws.
+        onValue(
+          query(ref(rtdb, `${HISTORY_PATH}/${id}`), orderByKey(), startAt(since)),
+          (snap) => {
+            const samples = Object.values(snap.val() ?? {})
+              .map((raw) => normalizeHistorySample(raw))
+              .filter(Boolean)
+              .sort((a, b) => a.t - b.t)
+            setData((prev) => mergeLoggedHistory(prev, { [id]: samples }))
+          },
+          () => {},
+        ),
+      )
+    }
     return () => {
-      cancelled = true
       for (const unsubscribe of unsubscribers) unsubscribe()
     }
-  }, [hardwareDevices])
+  }, [bedIds, conn.status])
 
-  useEffect(() => {
-    const byBedId = {}
-    for (const bed of configs) {
-      if (bed.device !== SIMULATED_DEVICE && logged[bed.device]) byBedId[bed.id] = logged[bed.device]
-    }
-    if (Object.keys(byBedId).length > 0) setData((prev) => mergeLoggedHistory(prev, byBedId))
-  }, [logged, configs])
-
-  // --- Merge ----------------------------------------------------------------
-  /** @type {WardBed[]} */
+  // --- Merge ---------------------------------------------------------------------
   const beds = useMemo(
     () =>
-      configs.map((cfg) => {
-        const simulated = cfg.device === SIMULATED_DEVICE
-        const paused = simulated && !settings.simulationMode
-        const reading = paused ? null : (data.readings[cfg.id] ?? null)
-        const history = data.history[cfg.id] ?? []
-        const derived = reading
-          ? deriveAlerts(reading, {
-              prescribedFlowMlPerHr: cfg.prescribedFlowMlPerHr,
-              lowVolumePct: cfg.lowVolumePct ?? settings.lowVolumePct,
-              flowDeviationPct: cfg.flowDeviationPct ?? settings.flowDeviationPct,
-            })
-          : []
-        const alerts = reading && !simulated ? applyFlowStoppedGrace(derived, history, reading) : derived
-        const ack = acks[cfg.id]
-        const acknowledged = Boolean(ack && alerts[0] && ack.kind === alerts[0].kind)
-        const bed = {
-          ...(reading ?? {}),
-          ...cfg,
-          label: `Bed ${cfg.bedNumber}`,
-          reading,
-          simulated,
-          paused,
-          alerts,
-          severity: alerts[0]?.severity ?? 'normal',
-          acknowledged,
-          acknowledgedAt: acknowledged ? ack.at : null,
-          history,
-        }
-        bed.channel = resolveChannel(bed, now)
-        return bed
-      }),
-    [configs, settings, acks, data, now],
+      Object.values(data.readings).map((reading) => ({
+        ...deriveBedState(reading, data.trackers[reading.id], now, { connected: conn.connected }),
+        history: data.history[reading.id] ?? [],
+        events: events[reading.id] ?? [],
+        control: control[reading.id] ?? null,
+      })),
+    [data, control, events, now, conn.connected],
   )
 
-  // Alert log: episodes persist in this browser so a reload keeps the history.
-  const [alertLog, setAlertLog] = useState(loadAlertLog)
-  useEffect(() => {
-    setAlertLog((prev) => {
-      const next = updateAlertLog(prev, beds, Date.now())
-      if (next !== prev) saveAlertLog(next)
-      return next
-    })
-  }, [beds])
-
-  const lastSyncAt = useMemo(() => {
-    const times = beds.filter((b) => !b.paused && b.reading).map((b) => b.reading.lastUpdated)
-    return times.length ? Math.max(...times) : null
-  }, [beds])
-
-  const value = useMemo(() => {
-    const configured = isFirebaseConfigured
-    const simulation = settings.simulationMode
-    const firebaseSettled = !configured || devices !== null || firebase.connection === 'offline'
-    /** @type {'not-configured' | 'loading' | 'ready'} */
-    const status =
-      !configured && !simulation
-        ? 'not-configured'
-        : (simulation && !simReady) || !firebaseSettled
-          ? 'loading'
-          : 'ready'
-
-    // What the ward shows. Hiding simulated beds is a display filter only:
-    // they stay in `beds` (Admin, direct bed links) and keep simulating.
-    const wardBeds = settings.showSimulatedBeds ? beds : beds.filter((bed) => !bed.simulated)
-
-    return {
+  const value = useMemo(
+    () => ({
+      status: conn.status,
+      mock: isMockMode,
+      /** False when the browser lost the database after it had connected. */
+      connected: conn.connected,
       beds,
-      wardBeds,
-      hiddenSimulatedCount: beds.length - wardBeds.length,
-      sorted: sortCriticalFirst(wardBeds, now),
-      topAlert: highestActiveAlert(wardBeds, now),
-      status,
-      firebase,
-      simulation,
-      settings,
+      sorted: sortBeds(beds),
       now,
-      alertLog,
-      lastSyncAt,
-    }
-  }, [beds, devices, firebase, settings, simReady, now, alertLog, lastSyncAt])
+      retry,
+    }),
+    [conn, beds, now, retry],
+  )
 
   return <TelemetryContext.Provider value={value}>{children}</TelemetryContext.Provider>
 }
 
+/** { 'bed-01': { '<ms>': {...} } } to { 'bed-01': [event, ...] } newest first. */
+function parseEvents(byBed) {
+  const out = {}
+  for (const [bed, nodes] of Object.entries(byBed ?? {})) {
+    out[bed] = Object.entries(nodes ?? {})
+      .map(([key, raw]) => normalizeEvent(key, raw))
+      .filter(Boolean)
+      .sort((a, b) => b.t - a.t)
+  }
+  return out
+}
+
 /**
  * @returns {{
- *   beds: WardBed[], wardBeds: WardBed[], hiddenSimulatedCount: number,
- *   sorted: WardBed[], topAlert: import('./types.js').ActiveAlert | null,
- *   status: 'not-configured' | 'loading' | 'ready',
- *   firebase: { connection: FirebaseConnection, error: string | null },
- *   simulation: boolean, settings: import('./store.js').Settings, now: number,
- *   alertLog: import('./alertLog.js').AlertEntry[], lastSyncAt: number | null,
+ *   status: DataStatus, mock: boolean, connected: boolean,
+ *   beds: any[], sorted: any[], now: number, retry: () => void,
  * }}
  */
 export function useTelemetry() {
