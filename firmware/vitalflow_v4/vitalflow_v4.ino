@@ -11,6 +11,20 @@
  *   rules.h           alarm rules ported from the dashboard, work with no network
  *   settings_store.h  settings in NVS namespace "vitalflow", changed only on the unit
  *   menu.h            settings menu (long-press SELECT), drawn in this file
+ *   infusion.h        infusion timer, dose volume and dose count (NVS "vfinf"
+ *                     via infusion_store.h), Infusion screen, Home footer
+ *   wifi_select.h     Wi-Fi list and choice among the saved networks (netTask
+ *                     scans and connects; last good network in NVS "vfwifi")
+ *   vitals on/off     NVS "vfvit": off shuts the MAX30102 down, no HR/SpO2,
+ *                     no vitals alarms, rows read "off" (TFT, serial, web)
+ *   flow_estimate.h   the regression flow estimate, moved out of this file
+ *                     unchanged so it can be PC-tested (feeds the flow alarms)
+ *   flow_events.h     unusual flow events (fast, slow, stalled, jump): banner,
+ *                     sound, Events screen, events_log.h on FFat, uploaded to
+ *                     events/<bed>; serial "flow sim ..." injects test input
+ *   sync_merge.h      website sync: netTask polls control/<bed> every 4 s,
+ *                     loop() applies newer copies (last write wins), the live
+ *                     PUT mirrors infusion, wifiSsid, rssi (stamps: sync_store.h)
  *   local_web.h       read-only bedside page, also reachable by LAN IP
  * With nothing stored in NVS the unit behaves like v3, plus the new screens, page,
  * payload fields and the FLOW STOPPED banner. Open items: FIRMWARE_QUESTIONS.md.
@@ -96,12 +110,16 @@
 #include "rules.h"
 #include "settings_store.h"
 #include "menu.h"
+#include "infusion_store.h"
+#include "sync_store.h"
+#include "flow_estimate.h"
+#include "flow_events.h"
 #include <sys/time.h>
 
 // ================= Pins (locked, all tested) =================
 #define TFT_CS    10
-#define TFT_DC    7
-#define TFT_RST   6
+#define TFT_DC    6
+#define TFT_RST   5
 #define TFT_SCLK  12
 #define TFT_MOSI  11
 #define I2C_SDA   38
@@ -112,17 +130,25 @@
 #define I2S_LRC   21
 #define I2S_DOUT  47
 #define BTN_UP     4   // buttons: other side to GND, INPUT_PULLUP
-#define BTN_DOWN   16
-#define BTN_SELECT 9
+#define BTN_DOWN   42
+#define BTN_SELECT 2
 
 // ================= WiFi / Firebase =================
-#include "secrets.h"  // WIFI_SSID, WIFI_PASSWORD, DATABASE_SECRET, AP_PASSWORD (git-ignored)
+#include "wifi_select.h"  // struct WifiNet, used by secrets.h
+#include "secrets.h"  // WIFI_NETS, DATABASE_URL, DATABASE_SECRET, AP_PASSWORD (git-ignored)
+#ifndef SECRETS_HAS_WIFI_NETS
+// Old secrets.h (one network, no URL): behave exactly as before.
 const char *DATABASE_URL = "https://driptrace-hackathon-default-rtdb.asia-southeast1.firebasedatabase.app";
+const WifiNet WIFI_NETS[] = {{WIFI_SSID, WIFI_PASSWORD}};
+#endif
+const uint8_t WIFI_NETS_COUNT = sizeof(WIFI_NETS) / sizeof(WIFI_NETS[0]);
+static_assert(sizeof(WIFI_NETS) / sizeof(WIFI_NETS[0]) <= 6, "secrets.h: at most 6 saved networks");
 const char *BED_ID = "bed-01";
 
 // Pushes go back-to-back over one kept-alive TLS connection, at most this often.
 const uint32_t PUSH_INTERVAL_MS = 300;
-#define LIVE_JSON_CAP 1024  // buildLiveJson() buffers; v3's 768 leaves too little room for cfg, alarms and ip
+#define LIVE_JSON_CAP 1536  // buildLiveJson() buffers: room for cfg, alarms, ip, infusion, wifiSsid
+const uint32_t CONTROL_POLL_MS = 4000;  // GET control/<bed>
 
 // ================= Load cell (measured 2026-10-08) =================
 // Scale factor, the only copy in this sketch. Load makes raw MORE negative, so it is
@@ -145,14 +171,11 @@ const uint8_t HX_TARE_SAMPLES = 20;          // ~2 s at 10.9 sps
 const uint8_t HX_MEDIAN_N = 5;
 const uint8_t HX_DISCARD_AFTER_RECONNECT = 3;
 
-const uint16_t FLOW_WINDOW_S = 300;          // regression window: 5 min so ward-speed drips (~60 mL/hr) register
-const uint16_t FLOW_MIN_POINTS = 10;         // need 10 s of data before reporting flow
+// FLOW_WINDOW_S, FLOW_MIN_POINTS, FLOW_MIN_DROP_G, FLOW_HOLD_MS: flow_estimate.h.
 // Weight change over the window smaller than this is drift, not flow.
 // Drift test: a still, empty (rigid) bottle wandered 7.3..17.5 g in 90 s.
 // With a 120 s window this hides flows below ~240 mL/hr on the current rig.
 const float FLOW_NOISE_G = 8.0f;            // (old fixed gate, kept for reference)
-const float FLOW_MIN_DROP_G = 1.5f;          // smallest drop counted as flow in any window
-const uint32_t FLOW_HOLD_MS = 30000;         // keep the last real rate this long while still draining
 // Measured: right after hanging, the reading settles/creeps by several grams,
 // which the regression saw as ~400 mL/hr. Ignore that period.
 const uint32_t BOTTLE_SETTLE_MS = 10000;
@@ -207,6 +230,7 @@ struct State {
   float flowMlPerHr;
   // pulse oximeter
   bool maxConnected;
+  bool vitalsOn;         // false: switched off on purpose (not a fault), sensor shut down
   bool finger;
   int hr;
   bool hrValid;
@@ -221,18 +245,55 @@ struct State {
   bool timeSynced;
   int lastHttp;
   char ip[16];           // LAN IP, empty while there is no WiFi
+  char wifiSsid[33];     // joined network, empty while there is no WiFi
+  int rssi;
+  uint32_t cloudOkMs;    // millis() of the last PUT answered 200, 0 = never
+  // infusion mirror for the live PUT, copied by loop() (which owns the course)
+  struct {
+    InfState state;
+    uint32_t elapsedSec, rev;
+    uint64_t startedAt, updatedAt;
+    uint16_t doseVolumeMl;
+    uint8_t dosesTotal, dosesDone;
+    bool byWeb;
+  } infSnap;
   // settings and alarm engine
   Config cfg;
   AlarmSet alarms;
 };
 State g = {};
 bool cfgWarning = false;  // NVS read or write failed: shown small on the TFT
+Infusion inf;             // infusion course: owned by loop() (menu, footer, NVS)
+int8_t bannerEventType = -1;      // last unusual flow event: on the banner for a minute
+uint32_t bannerEventMs = 0;
+
+// Wi-Fi (wifi_select.h). netTask owns scanning and connecting; the Wi-Fi screen
+// only sets the requests and reads the list. All of it under LOCK.
+enum WifiScanState : uint8_t { WS_NONE, WS_SCANNING, WS_DONE, WS_FAILED };
+WifiEntry wifiList[WIFI_LIST_MAX];
+uint8_t wifiListN = 0;
+uint8_t wifiScanState = WS_NONE;
+uint32_t wifiListSeq = 0;          // bumps on every new list
+bool wifiScanRequest = false;      // from the Wi-Fi screen
+bool wifiJoinRequest = false;
+WifiEntry wifiJoinEntry;
+char wifiLastGood[33] = "";        // NVS "vfwifi"/"last"; written by loop()
+
+// Website sync (sync_merge.h). netTask fills the inbox under LOCK; loop() owns
+// the stamps and applies the inbox.
+SyncMeta metaInf = {}, metaCfg = {}, metaVit = {};
+ControlSnapshot ctlInbox, ctlLast;  // newest unapplied poll / newest poll (for "sync status")
+bool ctlFresh = false;
+int ctlLastCode = 0;                // HTTP code of the last poll
+uint32_t ctlLastMs = 0;             // millis() of the last poll
 VitalsBrain brain;                  // owned by vitalsTask after setup()
 volatile uint8_t simMode = SIM_OFF; // serial "sim ..." demo injection
 volatile bool baselineResetRequested = false;
 volatile uint32_t beatDetections = 0; // debug: beat detector hits
 volatile bool rawStream = false;       // serial "raw on": R,<idx>,<ir>,<red>,<beat>,<moving> per sample
 OfflineLog logbook;                 // 1 Hz flash log + history backfill
+#include "events_log.h"
+EventsLog eventsLog;                // unusual flow events (flow_events.h)
 #include "local_web.h"              // hotspot dashboard (needs logbook)
 SemaphoreHandle_t stateMutex;
 
@@ -344,17 +405,13 @@ uint8_t zeroRun = 0;
 uint8_t discardLeft = 0;
 uint32_t lastReadyMs = 0;
 
-float flowT[FLOW_WINDOW_S];   // seconds since flowT0
-float flowW[FLOW_WINDOW_S];   // fluid grams
-uint16_t flowCount = 0, flowPos = 0;
-uint32_t flowT0 = 0, lastFlowSampleMs = 0;
+FlowEstimator flowEst;        // flow_estimate.h
+uint32_t lastFlowSampleMs = 0;
 float lastFlowGross = NAN;
 uint32_t settleUntilMs = 0;
 
 void resetFlow() {
-  flowCount = 0;
-  flowPos = 0;
-  flowT0 = millis();
+  flowEst.clear(millis());
   lastFlowGross = NAN;
   settleUntilMs = millis() + BOTTLE_SETTLE_MS;
 }
@@ -382,73 +439,6 @@ void markHxOffline(const char *why) {
   medPos = 0;
   zeroRun = 0;
   resetFlow();
-}
-
-// Least-squares slope of fluid grams vs time over the window, in g/s.
-// Least-squares slope (g/s) and its standard error over the newest k points.
-bool slopeOver(uint16_t k, float &slope, float &se) {
-  if (k < 5 || k > flowCount) return false;
-  float st = 0, sw = 0;
-  for (uint16_t i = 0; i < k; i++) {
-    uint16_t j = (flowPos + FLOW_WINDOW_S - k + i) % FLOW_WINDOW_S;
-    st += flowT[j];
-    sw += flowW[j];
-  }
-  float mt = st / k, mw = sw / k, stt = 0, stw = 0;
-  for (uint16_t i = 0; i < k; i++) {
-    uint16_t j = (flowPos + FLOW_WINDOW_S - k + i) % FLOW_WINDOW_S;
-    stt += (flowT[j] - mt) * (flowT[j] - mt);
-    stw += (flowT[j] - mt) * (flowW[j] - mw);
-  }
-  if (stt <= 0) return false;
-  slope = stw / stt;
-  float ss = 0;
-  for (uint16_t i = 0; i < k; i++) {
-    uint16_t j = (flowPos + FLOW_WINDOW_S - k + i) % FLOW_WINDOW_S;
-    float r = flowW[j] - (mw + slope * (flowT[j] - mt));
-    ss += r * r;
-  }
-  se = sqrtf(ss / (k - 2) / stt);
-  return true;
-}
-
-// Flow from the weight trend, as fast as the scale allows: the shortest window
-// (10 s .. 120 s) whose drop is clearly real (slope > 3 standard errors and
-// at least FLOW_MIN_DROP_G) wins. Fast draining shows in ~10 s; slow drips
-// need the longer windows to rise above the scale noise.
-float adaptiveFlowMlPerHr() {
-  static const uint16_t WINDOWS[] = {10, 20, 40, 80, 160, 300};
-  static float lastFlow = 0;
-  static uint32_t lastFlowMs = 0;
-  float longest = 0;  // slope over the longest window available, g/s
-  for (uint16_t k : WINDOWS) {
-    float slope, se;
-    if (!slopeOver(k, slope, se)) break;
-    longest = slope;
-    if (-slope > 3.0f * se && -slope * (k - 1) >= FLOW_MIN_DROP_G) {
-      lastFlow = constrain(-slope * 3600.0f / FLUID_DENSITY_G_PER_ML, 0.0f, 6000.0f);  // up to 100 mL/min
-      lastFlowMs = millis();
-      return lastFlow;
-    }
-  }
-  // A slow drip can dip under the noise test for a few seconds; while the
-  // bottle is still getting lighter, keep the last real rate instead of
-  // flickering to 0. A true stop fails this within FLOW_HOLD_MS.
-  if (lastFlowMs && millis() - lastFlowMs < FLOW_HOLD_MS && longest < 0) return lastFlow;
-  return 0;
-}
-
-float flowSlope() {
-  float n = flowCount, st = 0, sw = 0, stt = 0, stw = 0;
-  for (uint16_t i = 0; i < flowCount; i++) {
-    st += flowT[i];
-    sw += flowW[i];
-    stt += flowT[i] * flowT[i];
-    stw += flowT[i] * flowW[i];
-  }
-  float den = n * stt - st * st;
-  if (den <= 0) return 0;
-  return (n * stw - st * sw) / den;
 }
 
 // What cfg.volumeMl reports while no bottle size has been confirmed.
@@ -542,13 +532,8 @@ void serviceLoadCell() {
       resetFlow();  // bottle removed or replaced: old slope is meaningless
     }
     lastFlowGross = gross;
-    if (present && (int32_t)(now - settleUntilMs) >= 0) {
-      flowT[flowPos] = (now - flowT0) / 1000.0f;
-      flowW[flowPos] = fluidG;
-      flowPos = (flowPos + 1) % FLOW_WINDOW_S;
-      if (flowCount < FLOW_WINDOW_S) flowCount++;
-    }
-    flow = flowCount >= FLOW_MIN_POINTS ? adaptiveFlowMlPerHr() : 0;
+    if (present && (int32_t)(now - settleUntilMs) >= 0) flowEst.add(now, fluidG);
+    flow = flowEst.flowCount >= FLOW_MIN_POINTS ? flowEst.adaptiveFlowMlPerHr(millis(), FLUID_DENSITY_G_PER_ML) : 0;
   }
 
   LOCK();
@@ -676,8 +661,36 @@ void vitalsTask(void *) {
     prevAlgoHr = lastSpo2 = pendingSpo2 = 0;
   };
 
+  bool wasOff = false;
   for (;;) {
     uint32_t now = millis();
+
+    // Vitals switched off: sensor in low-power shutdown, nothing measured.
+    bool on;
+    LOCK();
+    on = g.vitalsOn;
+    UNLOCK();
+    if (!on) {
+      if (connected) {
+        particleSensor.shutDown();
+        connected = false;
+        fingerRemoved();
+        onRun = offRun = 0;
+        Serial.println("MAX30102 switched off (vitals off).");
+      }
+      clearVitals();
+      LOCK();
+      g.maxConnected = false;
+      UNLOCK();
+      wasOff = true;
+      vTaskDelay(pdMS_TO_TICKS(200));
+      continue;
+    }
+    if (wasOff) {
+      wasOff = false;
+      particleSensor.wakeUp();  // maxStart() below resets and configures it again
+      lastRetry = now - 2000;
+    }
 
     if (!connected) {
       clearVitals();
@@ -952,13 +965,38 @@ uint64_t epochMs() {
   return (uint64_t)tv.tv_sec * 1000ULL + tv.tv_usec / 1000;
 }
 
+// Appends to a JSON buffer and keeps len inside it: after a truncation every
+// later append is a no-op, so nothing is ever written past the end.
+void jsonAppend(char *body, size_t cap, int &len, const char *fmt, ...) {
+  if (len < 0) len = 0;
+  if ((size_t)len >= cap - 1) return;
+  va_list ap;
+  va_start(ap, fmt);
+  int n = vsnprintf(body + len, cap - len, fmt, ap);
+  va_end(ap);
+  if (n > 0) len += n;
+  if ((size_t)len >= cap) len = cap - 1;
+}
+
+// An SSID can hold any byte: quotes and backslashes escaped, control bytes dropped.
+void jsonEscape(char *out, size_t cap, const char *in) {
+  size_t o = 0;
+  for (; *in && o + 2 < cap; in++) {
+    if ((uint8_t)*in < 0x20) continue;
+    if (*in == '"' || *in == '\\') out[o++] = '\\';
+    out[o++] = *in;
+  }
+  out[o] = 0;
+}
+
 // The live bed node, as pushed to Firebase and served on the hotspot.
 int buildLiveJson(char *body, size_t cap) {
   State s;
   LOCK();
   s = g;
   UNLOCK();
-  int len = snprintf(body, cap,
+  int len = 0;
+  jsonAppend(body, cap, len,
     "{\"bed\":\"%s\",\"weightGrams\":%.1f,\"flowRateMlPerHr\":%.1f,\"bottlePercentRemaining\":%.1f,"
     "\"bottleEmpty\":%s,\"lastUpdated\":%llu,\"sensorOnline\":%s,\"wifi\":%s,\"backlog\":%lu",
     BED_ID, constrain(s.grossG, 0.0f, 5000.0f), s.flowMlPerHr, s.percent,
@@ -966,22 +1004,45 @@ int buildLiveJson(char *body, size_t cap) {
     (s.hxConnected && s.tared) ? "true" : "false", s.wifi ? "true" : "false",
     (unsigned long)logbook.backlog());
   // Always say why HR/SpO2 may be missing, so the dashboard need not guess.
-  len += snprintf(body + len, cap - len, ",\"finger\":%s,\"signal\":\"%s\"",
-                  s.finger ? "true" : "false", signalName(s.maxConnected ? s.signal : SIG_OFFLINE));
-  if (s.maxConnected && s.hrValid) len += snprintf(body + len, cap - len, ",\"heartRate\":%d", s.hr);
-  if (s.maxConnected && s.spo2Valid) len += snprintf(body + len, cap - len, ",\"spo2\":%d", s.spo2);
-  len += snprintf(body + len, cap - len, ",\"fluidMl\":%.1f,\"capacityMl\":%.1f", s.fluidMl, s.capacityMl);
-  if (s.maxConnected) len += appendMlJson(body + len, cap - len, s.ml);
+  jsonAppend(body, cap, len, ",\"finger\":%s,\"signal\":\"%s\",\"vitalsOn\":%s",
+             s.finger ? "true" : "false",
+             !s.vitalsOn ? "off" : signalName(s.maxConnected ? s.signal : SIG_OFFLINE),
+             s.vitalsOn ? "true" : "false");
+  if (s.maxConnected && s.hrValid) jsonAppend(body, cap, len, ",\"heartRate\":%d", s.hr);
+  if (s.maxConnected && s.spo2Valid) jsonAppend(body, cap, len, ",\"spo2\":%d", s.spo2);
+  jsonAppend(body, cap, len, ",\"fluidMl\":%.1f,\"capacityMl\":%.1f", s.fluidMl, s.capacityMl);
+  if (s.maxConnected && (size_t)len < cap - 1) {
+    len += appendMlJson(body + len, cap - len, s.ml);
+    if ((size_t)len >= cap) len = cap - 1;
+  }
   // Added in v4, additive only. RTDB stores nothing for an empty array or a null,
   // so readers see "alarms" and "ip" as missing in those cases.
-  len += snprintf(body + len, cap - len,
-                  ",\"cfg\":{\"rxMlHr\":%u,\"devPct\":%u,\"lowPct\":%u,\"volumeMl\":%u},\"alarms\":[",
-                  s.cfg.rxMlHr, s.cfg.devPct, s.cfg.lowPct, s.cfg.volumeMl);
+  jsonAppend(body, cap, len,
+             ",\"cfg\":{\"rxMlHr\":%u,\"devPct\":%u,\"lowPct\":%u,\"volumeMl\":%u},\"alarms\":[",
+             s.cfg.rxMlHr, s.cfg.devPct, s.cfg.lowPct, s.cfg.volumeMl);
   for (uint8_t i = 0; i < s.alarms.count; i++) {
-    len += snprintf(body + len, cap - len, "%s\"%s\"", i ? "," : "", alarmKindName(s.alarms.kinds[i]));
+    jsonAppend(body, cap, len, "%s\"%s\"", i ? "," : "", alarmKindName(s.alarms.kinds[i]));
   }
-  len += snprintf(body + len, cap - len, s.ip[0] ? "],\"ip\":\"%s\"" : "],\"ip\":null", s.ip);
-  len += snprintf(body + len, cap - len, "}");
+  jsonAppend(body, cap, len, s.ip[0] ? "],\"ip\":\"%s\"" : "],\"ip\":null", s.ip);
+  // Phase 4: the device's truth for the website (docs/CONTRACT.md).
+  jsonAppend(body, cap, len,
+             ",\"infusion\":{\"state\":\"%s\",\"elapsedSec\":%lu,\"startedAt\":%llu,\"doseVolumeMl\":%u,"
+             "\"dosesTotal\":%u,\"dosesDone\":%u,\"rev\":%lu,\"updatedAt\":%llu,\"updatedBy\":\"%s\"}",
+             infStateName(s.infSnap.state), (unsigned long)s.infSnap.elapsedSec,
+             (unsigned long long)s.infSnap.startedAt, s.infSnap.doseVolumeMl, s.infSnap.dosesTotal,
+             s.infSnap.dosesDone, (unsigned long)s.infSnap.rev, (unsigned long long)s.infSnap.updatedAt,
+             s.infSnap.byWeb ? "web" : "device");
+  if (s.wifi && s.wifiSsid[0]) {
+    char ssid[70];
+    jsonEscape(ssid, sizeof(ssid), s.wifiSsid);
+    jsonAppend(body, cap, len, ",\"wifiSsid\":\"%s\",\"rssi\":%d", ssid, constrain(s.rssi, -127, 0));
+  }
+  jsonAppend(body, cap, len, "}");
+  if ((size_t)len >= cap - 1) {
+    static bool warned = false;
+    if (!warned) Serial.println("Live JSON truncated: raise LIVE_JSON_CAP.");
+    warned = true;
+  }
   return len;
 }
 
@@ -1010,6 +1071,110 @@ void logSecond() {
   logbook.append(r);
 }
 
+// ---- Wi-Fi connection manager (netTask; boot scan from setup)
+// Copies finished scan results into wifiList. n = WiFi.scanComplete() result.
+void wifiPublishScan(int n) {
+  static WifiEntry raw[40];  // only netTask and setup (before netTask starts) call this
+  uint8_t nRaw = 0;
+  for (int i = 0; i < n && nRaw < 40; i++) {
+    WifiEntry &e = raw[nRaw++];
+    strlcpy(e.ssid, WiFi.SSID(i).c_str(), sizeof(e.ssid));
+    e.rssi = (int16_t)WiFi.RSSI(i);
+    e.secured = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
+    e.saved = -1;
+  }
+  WiFi.scanDelete();
+  WifiEntry list[WIFI_LIST_MAX];
+  uint8_t nList = wifiBuildList(raw, nRaw, WIFI_NETS, WIFI_NETS_COUNT, list);
+  LOCK();
+  memcpy(wifiList, list, sizeof(list));
+  wifiListN = nList;
+  wifiScanState = n >= 0 ? WS_DONE : WS_FAILED;
+  wifiListSeq++;
+  UNLOCK();
+  Serial.printf("WiFi scan: %d networks, %u listed\n", n, nList);
+}
+
+void wifiJoin(const WifiEntry &e, const char *why) {
+  const char *pass = e.saved >= 0 ? WIFI_NETS[e.saved].password : "";
+  Serial.printf("WiFi: joining %s (%s)\n", e.ssid, why);
+  WiFi.disconnect(false, false);
+  WiFi.begin(e.ssid, pass);
+}
+
+// No saved network seen (it may be hidden): try the preferred saved one blindly,
+// as v4 always did with its single network.
+void wifiJoinBlind(const char *prefer) {
+  int8_t i = wifiSavedIndex(prefer, WIFI_NETS, WIFI_NETS_COUNT);
+  if (i < 0) i = 0;
+  Serial.printf("WiFi: no saved network in range, trying %s anyway\n", WIFI_NETS[i].ssid);
+  WiFi.disconnect(false, false);
+  WiFi.begin(WIFI_NETS[i].ssid, WIFI_NETS[i].password);
+}
+
+// After a scan: the network to join on its own. Manual pick, else last good.
+int wifiAutoPick(const char *manual) {
+  char prefer[33];
+  LOCK();
+  strlcpy(prefer, manual[0] ? manual : wifiLastGood, sizeof(prefer));
+  int pick = wifiPickAuto(wifiList, wifiListN, prefer);
+  WifiEntry e = pick >= 0 ? wifiList[pick] : WifiEntry{};
+  UNLOCK();
+  if (pick >= 0) wifiJoin(e, manual[0] ? "manual pick" : "auto");
+  else wifiJoinBlind(prefer);
+  return pick;
+}
+
+// Called every netTask pass. Disconnected: an async scan every 30 s, then the
+// strongest saved network (or the manual pick, which holds until reboot).
+void serviceWifiManager(uint32_t now, bool wifi) {
+  static bool scanning = false, autoScan = false;
+  static uint32_t lastAutoScan = millis();  // setup() just scanned and tried to join
+  static char manual[33] = "";
+
+  bool scanReq, joinReq;
+  WifiEntry join;
+  LOCK();
+  scanReq = wifiScanRequest;
+  joinReq = wifiJoinRequest;
+  join = wifiJoinEntry;
+  wifiScanRequest = wifiJoinRequest = false;
+  UNLOCK();
+
+  if (joinReq) {
+    strlcpy(manual, join.ssid, sizeof(manual));
+    wifiJoin(join, "manual pick");
+    lastAutoScan = now;  // give it 30 s before an auto scan disturbs it
+  }
+  if (!scanning && (scanReq || (!wifi && now - lastAutoScan >= 30000))) {
+    autoScan = !scanReq;
+    lastAutoScan = now;
+    // A connect attempt in progress makes an auto scan fail; a scan the nurse
+    // asked for leaves it alone.
+    if (autoScan) WiFi.disconnect(false, false);
+    int r = WiFi.scanNetworks(true);
+    scanning = r == WIFI_SCAN_RUNNING;
+    LOCK();
+    wifiScanState = scanning ? WS_SCANNING : WS_FAILED;
+    UNLOCK();
+    if (!scanning && autoScan) wifiAutoPick(manual);
+  }
+  if (scanning) {
+    int n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING) return;
+    scanning = false;
+    if (n >= 0) {
+      wifiPublishScan(n);
+    } else {
+      LOCK();
+      wifiScanState = WS_FAILED;
+      UNLOCK();
+      Serial.println("WiFi scan failed.");
+    }
+    if (autoScan && WiFi.status() != WL_CONNECTED) wifiAutoPick(manual);
+  }
+}
+
 void netTask(void *) {
   WiFiClientSecure client;
   client.setInsecure();  // no certificate pinning (hackathon build)
@@ -1018,13 +1183,21 @@ void netTask(void *) {
   https.setTimeout(3000);  // a stalled request must not freeze the live view
   String url = String(DATABASE_URL) + "/beds/" + BED_ID + ".json?auth=" + DATABASE_SECRET;
   String histUrl = String(DATABASE_URL) + "/history/" + BED_ID + ".json?auth=" + DATABASE_SECRET;
+  String ctlUrl = String(DATABASE_URL) + "/control/" + BED_ID + ".json?auth=" + DATABASE_SECRET;
+  String evtUrl = String(DATABASE_URL) + "/events/" + BED_ID + ".json?auth=" + DATABASE_SECRET;
+  uint32_t lastEvtFail = 0;
+  int lastLoggedEvt = 0;
+  uint32_t lastPoll = 0;
+  int lastLoggedPoll = 0;
 
-  uint32_t lastPush = 0, lastReconnect = 0, lastBatchFail = 0, liveFirstUntil = 0;
+  uint32_t lastPush = 0, lastBatchFail = 0, liveFirstUntil = 0;
   float lastPushedGross = -1000;
   bool lastPushedPresent = false;
   int lastLoggedCode = 0, lastLoggedBatch = 0;
   bool anchored = false;
   char ip[16] = "";
+  char ssid[33] = "";
+  int rssi = 0;
   uint32_t lastIpMs = 0;
 
   for (;;) {
@@ -1033,15 +1206,22 @@ void netTask(void *) {
     bool synced = time(nullptr) > 1700000000;
     if (!wifi) {
       ip[0] = 0;
+      ssid[0] = 0;
+      rssi = 0;
     } else if (!ip[0] || now - lastIpMs >= 1000) {
       lastIpMs = now;
       strlcpy(ip, WiFi.localIP().toString().c_str(), sizeof(ip));
+      strlcpy(ssid, WiFi.SSID().c_str(), sizeof(ssid));
+      rssi = WiFi.RSSI();
     }
     LOCK();
     g.wifi = wifi;
     g.timeSynced = synced;
     memcpy(g.ip, ip, sizeof(ip));
+    memcpy(g.wifiSsid, ssid, sizeof(ssid));
+    g.rssi = rssi;
     UNLOCK();
+    serviceWifiManager(now, wifi);
     // First NTP sync of this boot: every record logged so far gets exact time.
     if (synced && !anchored) {
       logbook.anchor((int64_t)epochMs());
@@ -1049,14 +1229,7 @@ void netTask(void *) {
     }
 
     if (!wifi) {
-      // Each STA retry scans channels and briefly disturbs the hotspot, so retry
-      // only every 30 s.
-      if (now - lastReconnect > 30000) {
-        lastReconnect = now;
-        Serial.println("WiFi down, reconnecting...");
-        WiFi.disconnect(false, false);
-        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-      }
+      // serviceWifiManager() rescans every 30 s; each scan briefly disturbs the hotspot.
       vTaskDelay(pdMS_TO_TICKS(250));
       continue;
     }
@@ -1088,12 +1261,62 @@ void netTask(void *) {
       }
       LOCK();
       g.lastHttp = code;
+      if (code == 200) g.cloudOkMs = millis();
       UNLOCK();
       if (code != lastLoggedCode) {
         lastLoggedCode = code;
         if (code > 0) Serial.printf("Firebase PUT -> HTTP %d\n", code);
         else Serial.printf("Firebase PUT failed: %s\n", https.errorToString(code).c_str());
         if (code == 401) Serial.println("401: DATABASE_SECRET is wrong or missing.");
+      }
+    }
+
+    // Unusual flow events kept on flash: a few at a time, keyed by start time.
+    if ((int32_t)(now - liveFirstUntil) >= 0 && now - lastEvtFail > 5000 && eventsLog.backlog()) {
+      String batch;
+      uint32_t endSeq = eventsLog.nextBatch(batch, logbook, 8);
+      if (endSeq) {
+        int code = -1;
+        if (https.begin(client, evtUrl)) {
+          https.addHeader("Content-Type", "application/json");
+          code = https.sendRequest("PATCH", (uint8_t *)batch.c_str(), batch.length());
+          https.end();
+        }
+        if (code == 200) eventsLog.commit(endSeq);
+        else lastEvtFail = now;
+        if (code != lastLoggedEvt) {
+          lastLoggedEvt = code;
+          Serial.printf("Events PATCH -> %d, %lu still waiting\n", code, (unsigned long)eventsLog.backlog());
+        }
+      }
+    }
+
+    // Website changes: one small GET of control/<bed> every 4 s. Parsed here,
+    // applied by loop() (which owns the menu, the course and NVS).
+    if (now - lastPoll >= CONTROL_POLL_MS) {
+      lastPoll = now;
+      int code = -1;
+      String reply;
+      if (https.begin(client, ctlUrl)) {
+        code = https.GET();
+        if (code == 200 && https.getSize() <= 4096) reply = https.getString();
+        https.end();
+      }
+      ControlSnapshot snap;
+      bool parsed = code == 200 && parseControl(reply.c_str(), reply.length(), snap);
+      LOCK();
+      ctlLastCode = code;
+      ctlLastMs = millis();
+      if (parsed) {
+        ctlInbox = snap;
+        ctlLast = snap;
+        ctlFresh = true;
+      }
+      UNLOCK();
+      if (code != lastLoggedPoll || (code == 200 && !parsed)) {
+        lastLoggedPoll = code;
+        if (code == 200 && !parsed) Serial.println("control GET: reply is not JSON, ignored");
+        else Serial.printf("control GET -> %d\n", code);
       }
     }
 
@@ -1251,7 +1474,10 @@ void updateDisplayAndAlarms() {
   // Vitals rows
   bool hrBad = s.hrValid && (s.hr < HR_LOW || s.hr > HR_HIGH);
   bool spo2Bad = s.spo2Valid && s.spo2 < SPO2_LOW;
-  if (!s.maxConnected) {
+  if (!s.vitalsOn) {
+    drawRow(2, ROW_HR_Y, "off", COLOR_GREY);
+    drawRow(3, ROW_SPO2_Y, "off", COLOR_GREY);
+  } else if (!s.maxConnected) {
     drawRow(2, ROW_HR_Y, "Not connected", ST77XX_RED);
     drawRow(3, ROW_SPO2_Y, "Not connected", ST77XX_RED);
   } else if (!s.finger) {
@@ -1319,7 +1545,11 @@ void updateDisplayAndAlarms() {
   if (flowOffHeld && !flowOffActive && !emptyNow) playTone(1200, 80);
   flowOffActive = flowOffHeld;
 
-  drawFooter(s.ip[0] ? String("IP ") + s.ip : String("no WiFi  AP 192.168.4.1"));
+  // Infusion timer and doses; the IP is on Show IP and the NO WIFI banner.
+  char footer[32];
+  infFooterText(inf, millis(), footer, sizeof(footer));
+  if (inf.needsStart && millis() / 2000 % 2) strlcpy(footer, "Paused - Press Start", sizeof(footer));
+  drawFooter(footer);
 
   // Banner: most important first. It stays live while the menu is open.
   if (unresp) drawBanner("CHECK PATIENT NOW", ST77XX_RED);
@@ -1333,9 +1563,11 @@ void updateDisplayAndAlarms() {
   else if (stressed) drawBanner("PATIENT STRESSED", ST77XX_ORANGE);
   else if (s.maxConnected && s.ml.rhythm == RHYTHM_IRREGULAR) drawBanner("IRREGULAR HEARTBEAT", ST77XX_ORANGE);
   else if (s.maxConnected && s.ml.hrOutOfRange) drawBanner("HR OUTSIDE PATIENT RANGE", ST77XX_ORANGE);
+  else if (bannerEventType >= 0 && millis() - bannerEventMs < 60000)
+    drawBanner(String("Unusual flow: ") + flowEventName(bannerEventType), ST77XX_ORANGE);
   else if (flowOffHeld) drawBanner(flowHigh ? "FLOW ABOVE ORDER" : "FLOW BELOW ORDER", ST77XX_ORANGE);
   else if (s.percent < s.cfg.lowPct) drawBanner("LOW VOLUME", ST77XX_ORANGE);
-  else if (!s.maxConnected) drawBanner("PULSE-OX OFFLINE", ST77XX_ORANGE);
+  else if (!s.maxConnected && s.vitalsOn) drawBanner("PULSE-OX OFFLINE", ST77XX_ORANGE);
   else if (!s.wifi) drawBanner("NO WIFI - AP 192.168.4.1", ST77XX_ORANGE);
   else drawBanner("STATUS: OK", ST77XX_GREEN);
 }
@@ -1382,8 +1614,11 @@ void serviceAlarmEngine() {
 #define MENU_ROW_H 9
 #define MENU_AREA_H 85
 
-const char *const MENU_LABELS[ITEM_COUNT] = {"Rate mL/hr", "Tolerance", "Low volume",
-                                             "Bottle", "Show IP", "Factory defaults", "Exit"};
+const char *const MENU_LABELS[ITEM_COUNT] = {"Rate mL/hr", "Tolerance", "Low volume", "Bottle",
+                                             "Infusion", "Wi-Fi", "Vitals", "BP estimate (exp)",
+                                             "Events", "Show IP", "Factory defaults", "Exit"};
+const char *const INF_ROW_LABELS[INF_ROW_COUNT] = {"", "Dose done +1", "Dose volume", "Doses done",
+                                                   "Doses total", "Reset course", "Back"};
 
 void menuValueText(uint8_t item, uint16_t value, char *out, size_t cap) {
   switch (item) {
@@ -1399,9 +1634,10 @@ void menuValueText(uint8_t item, uint16_t value, char *out, size_t cap) {
 }
 
 void drawMenuRow(uint8_t item, const Config &live) {
+  if (item < menu.top || item >= menu.top + MENU_VISIBLE_ROWS) return;
   bool selected = item == menu.selected;
   bool editing = selected && menu.screen == MENU_EDIT;
-  int y = MENU_ROW_Y + item * MENU_ROW_H;
+  int y = MENU_ROW_Y + (item - menu.top) * MENU_ROW_H;
   uint16_t bg = editing ? ST77XX_YELLOW : selected ? ST77XX_CYAN : ST77XX_BLACK;
   tft.fillRect(0, y, 160, MENU_ROW_H, bg);
   tft.setTextSize(1);
@@ -1415,7 +1651,67 @@ void drawMenuRow(uint8_t item, const Config &live) {
     menuValueText(item, editing ? menu.editValue : configGet(live, field), value, sizeof(value));
     tft.setCursor(158 - 6 * strlen(value), y + 1);
     tft.print(value);
+  } else if (item == ITEM_VITALS) {
+    LOCK();
+    bool on = g.vitalsOn;
+    UNLOCK();
+    tft.setCursor(158 - 6 * (on ? 2 : 3), y + 1);
+    tft.print(on ? "on" : "off");
+  } else if (item == ITEM_INFUSION) {
+    const char *state = infStateName(inf.state);
+    tft.setCursor(158 - 6 * strlen(state), y + 1);
+    tft.print(state);
   }
+}
+
+// ---- Infusion screen: a status line, then INF_ROW_COUNT rows
+const char *infRunLabel() {
+  switch (inf.state) {
+    case INF_RUNNING: return "Pause";
+    case INF_PAUSED: return "Resume";
+    case INF_DONE: return "Course done";
+    default: return "Start";
+  }
+}
+
+// State and elapsed time; redraws only when the text changed, unless forced.
+void drawInfStatus(bool force) {
+  static char shownStatus[32];
+  char text[32];
+  uint32_t sec = inf.elapsedSec(millis());
+  snprintf(text, sizeof(text), "%-12s %02lu:%02lu:%02lu", inf.needsStart ? "Press Start" : infStateName(inf.state),
+           (unsigned long)(sec / 3600), (unsigned long)(sec / 60 % 60), (unsigned long)(sec % 60));
+  if (!force && strcmp(text, shownStatus) == 0) return;
+  strlcpy(shownStatus, text, sizeof(shownStatus));
+  tft.fillRect(0, MENU_ROW_Y, 160, MENU_ROW_H, ST77XX_BLACK);
+  tft.setTextSize(1);
+  tft.setTextColor(inf.state == INF_RUNNING ? ST77XX_GREEN : ST77XX_YELLOW);
+  tft.setCursor(2, MENU_ROW_Y + 1);
+  tft.print(text);
+}
+
+void drawInfRow(uint8_t row) {
+  bool selected = row == menu.infRow;
+  bool editing = selected && menu.screen == MENU_INF_EDIT;
+  int y = MENU_ROW_Y + (row + 1) * MENU_ROW_H;
+  uint16_t bg = editing ? ST77XX_YELLOW : selected ? ST77XX_CYAN : ST77XX_BLACK;
+  tft.fillRect(0, y, 160, MENU_ROW_H, bg);
+  tft.setTextSize(1);
+  tft.setTextColor(selected ? ST77XX_BLACK : ST77XX_WHITE);
+  tft.setCursor(2, y + 1);
+  tft.print(row == INF_ROW_RUN ? infRunLabel() : INF_ROW_LABELS[row]);
+
+  char value[16] = "";
+  InfField f;
+  if (infRowField(row, f)) {
+    uint16_t v = editing ? menu.editValue : infFieldGet(inf, f);
+    if (f == IF_DOSE_ML) snprintf(value, sizeof(value), "%u mL", v);
+    else snprintf(value, sizeof(value), "%u", v);
+  } else if (row == INF_ROW_DOSE) {
+    snprintf(value, sizeof(value), "%u/%u", inf.dosesDone, inf.dosesTotal);
+  }
+  tft.setCursor(158 - 6 * strlen(value), y + 1);
+  tft.print(value);
 }
 
 void drawMenuTitle(const char *title, const char *hint) {
@@ -1435,21 +1731,237 @@ void drawMenuLine(int y, const String &text, uint16_t color) {
   tft.print(text);
 }
 
+// ---- Events screen: newest first, "hh:mm type duration flow"
+// Clock time is IST (UTC+5:30) when the boot's time is known, else "--:--".
+void drawEvents() {
+  EventRec list[EVT_RECENT];
+  uint8_t n = eventsLog.copyRecent(list);
+  menu.eventRows = n;
+  drawMenuTitle("Events", "OK=back");
+  if (!n) {
+    drawMenuLine(16, "No unusual flow yet.", COLOR_GREY);
+    return;
+  }
+  for (uint8_t row = 0; row < MENU_VISIBLE_ROWS && menu.eventTop + row < n; row++) {
+    const EventRec &r = list[menu.eventTop + row];
+    bool approx;
+    int64_t base = logbook.bootEpoch(r.boot, approx);
+    char when[8] = "--:--";
+    if (base > 0) {
+      int64_t ist = (base + r.upMs) / 1000 + 19800;  // UTC+5:30
+      snprintf(when, sizeof(when), "%02d:%02d%s", (int)(ist / 3600 % 24), (int)(ist / 60 % 60), approx ? "~" : "");
+    }
+    char line[32];
+    if (r.type == FE_FAST || r.type == FE_SLOW)
+      snprintf(line, sizeof(line), "%-6s %-7s %4us %4.0f", when, flowEventName(r.type), r.durationS, r.peak);
+    else
+      snprintf(line, sizeof(line), "%-6s %-7s %4us", when, flowEventName(r.type), r.durationS);
+    drawMenuLine(MENU_ROW_Y + 1 + row * MENU_ROW_H, line, r.type == FE_STALLED || r.type == FE_JUMP ? ST77XX_ORANGE : ST77XX_WHITE);
+  }
+}
+
+// ---- Wi-Fi screen: two status lines, then WIFI_VISIBLE_ROWS rows
+#define WIFI_ROW_Y (MENU_ROW_Y + 2 * MENU_ROW_H)
+char wifiMsg[2][27];      // a short note shown in the status lines
+uint32_t wifiMsgUntil = 0;
+
+void wifiNote(const char *a, const char *b) {
+  strlcpy(wifiMsg[0], a, sizeof(wifiMsg[0]));
+  strlcpy(wifiMsg[1], b, sizeof(wifiMsg[1]));
+  wifiMsgUntil = millis() + 4000;
+}
+
+void drawWifiStatus(bool force) {
+  static char shownA[32], shownB[32];
+  char a[32], b[32];
+  uint16_t colorA = ST77XX_YELLOW, colorB = COLOR_GREY;
+  tft.setTextSize(1);
+  LOCK();
+  bool wifi = g.wifi, synced = g.timeSynced;
+  uint32_t okMs = g.cloudOkMs;
+  int rssi = g.rssi;
+  char ssid[33];
+  strlcpy(ssid, g.wifiSsid, sizeof(ssid));
+  uint8_t scan = wifiScanState;
+  UNLOCK();
+  if ((int32_t)(millis() - wifiMsgUntil) < 0) {
+    strlcpy(a, wifiMsg[0], sizeof(a));
+    strlcpy(b, wifiMsg[1], sizeof(b));
+    colorB = ST77XX_YELLOW;
+  } else {
+    if (wifi) {
+      snprintf(a, sizeof(a), "WiFi %.14s %ddBm", ssid, rssi);
+      colorA = ST77XX_GREEN;
+    } else {
+      strlcpy(a, scan == WS_SCANNING ? "WiFi: scanning..." : "WiFi: not connected", sizeof(a));
+    }
+    // Cloud OK is separate: a captive portal connects but never answers the PUT.
+    if (!wifi) strlcpy(b, "Cloud: offline", sizeof(b));
+    else if (!synced) strlcpy(b, "Cloud: waiting for time", sizeof(b));
+    else if (okMs && millis() - okMs < 10000) {
+      strlcpy(b, "Cloud OK", sizeof(b));
+      colorB = ST77XX_GREEN;
+    } else {
+      strlcpy(b, "Cloud: no reply", sizeof(b));
+      colorB = ST77XX_ORANGE;
+    }
+  }
+  if (force || strcmp(a, shownA)) {
+    strlcpy(shownA, a, sizeof(shownA));
+    tft.fillRect(0, MENU_ROW_Y, 160, MENU_ROW_H, ST77XX_BLACK);
+    tft.setTextColor(colorA);
+    tft.setCursor(2, MENU_ROW_Y + 1);
+    tft.print(a);
+  }
+  if (force || strcmp(b, shownB)) {
+    strlcpy(shownB, b, sizeof(shownB));
+    tft.fillRect(0, MENU_ROW_Y + MENU_ROW_H, 160, MENU_ROW_H, ST77XX_BLACK);
+    tft.setTextColor(colorB);
+    tft.setCursor(2, MENU_ROW_Y + MENU_ROW_H + 1);
+    tft.print(b);
+  }
+}
+
+// One network: connected mark, name, saved tick, lock, signal bars.
+void drawWifiRow(uint8_t row, const WifiEntry *e, bool connected, uint8_t scanState) {
+  if (row < menu.wifiTop || row >= menu.wifiTop + WIFI_VISIBLE_ROWS) return;
+  bool selected = row == menu.wifiRow;
+  int y = WIFI_ROW_Y + (row - menu.wifiTop) * MENU_ROW_H;
+  uint16_t fg = selected ? ST77XX_BLACK : ST77XX_WHITE;
+  tft.fillRect(0, y, 160, MENU_ROW_H, selected ? ST77XX_CYAN : ST77XX_BLACK);
+  tft.setTextColor(fg);
+  if (!e) {
+    tft.setCursor(2, y + 1);
+    tft.print(scanState == WS_SCANNING ? "Scanning..." : scanState == WS_FAILED ? "Scan again (failed)" : "Scan again");
+    return;
+  }
+  tft.setCursor(2, y + 1);
+  tft.print(connected ? ">" : " ");
+  char name[16];
+  strlcpy(name, e->ssid, sizeof(name));  // 15 characters fit
+  tft.setCursor(10, y + 1);
+  tft.print(name);
+  if (e->saved >= 0) {  // tick
+    tft.drawLine(102, y + 4, 104, y + 6, fg);
+    tft.drawLine(104, y + 6, 108, y + 1, fg);
+  }
+  if (e->secured) {  // lock: shackle over a body
+    tft.drawRect(114, y + 1, 4, 4, fg);
+    tft.fillRect(113, y + 4, 6, 4, fg);
+  }
+  uint8_t bars = wifiBars(e->rssi);
+  for (uint8_t i = 0; i < 4; i++) {
+    int h = 2 + 2 * i;
+    if (i < bars) tft.fillRect(126 + i * 5, y + 8 - h, 3, h, fg);
+    else tft.drawFastHLine(126 + i * 5, y + 7, 3, fg);
+  }
+}
+
+void drawWifiRows() {
+  WifiEntry list[WIFI_LIST_MAX];
+  char ssid[33];
+  LOCK();
+  uint8_t n = wifiListN;
+  memcpy(list, wifiList, sizeof(list));
+  strlcpy(ssid, g.wifiSsid, sizeof(ssid));
+  uint8_t scan = wifiScanState;
+  UNLOCK();
+  tft.setTextSize(1);
+  for (uint8_t r = 0; r < n; r++) drawWifiRow(r, &list[r], ssid[0] && strcmp(ssid, list[r].ssid) == 0, scan);
+  drawWifiRow(n, nullptr, false, scan);
+  int used = (min<int>(n + 1 - menu.wifiTop, WIFI_VISIBLE_ROWS)) * MENU_ROW_H;
+  if (used < WIFI_VISIBLE_ROWS * MENU_ROW_H)
+    tft.fillRect(0, WIFI_ROW_Y + used, 160, WIFI_VISIBLE_ROWS * MENU_ROW_H - used, ST77XX_BLACK);
+}
+
+// The Wi-Fi screen while open: new scan results, status and the scanning row.
+void refreshWifiScreen() {
+  static uint32_t shownSeq = 0;
+  static uint8_t shownScan = WS_NONE;
+  LOCK();
+  uint32_t seq = wifiListSeq;
+  uint8_t scan = wifiScanState;
+  UNLOCK();
+  drawWifiStatus(false);
+  if (seq != shownSeq || scan != shownScan) {
+    shownSeq = seq;
+    shownScan = scan;
+    drawWifiRows();
+  }
+}
+
 void drawMenu(const Config &live, const char *ip, bool forceAll) {
   static MenuScreen lastScreen = MENU_CLOSED;
-  static uint8_t lastSelected = 0;
+  static uint8_t lastSelected = 0, lastTop = 0, lastInfRow = 0;
   bool listShown = menu.screen == MENU_LIST || menu.screen == MENU_EDIT;
   bool wasListShown = lastScreen == MENU_LIST || lastScreen == MENU_EDIT;
+  bool infShown = menu.screen == MENU_INFUSION || menu.screen == MENU_INF_EDIT;
+  bool wasInfShown = lastScreen == MENU_INFUSION || lastScreen == MENU_INF_EDIT;
 
-  if (listShown && wasListShown && !forceAll) {
+  if (listShown && wasListShown && !forceAll && lastTop == menu.top) {
     // Only what changed, so the loop never waits long on the screen.
     if (lastSelected != menu.selected) drawMenuRow(lastSelected, live);
     drawMenuRow(menu.selected, live);
   } else if (listShown) {
-    drawMenuTitle("Settings", "SELECT=ok");
+    drawMenuTitle("Settings", "hold OK=back");
     for (uint8_t i = 0; i < ITEM_COUNT; i++) drawMenuRow(i, live);
+  } else if (infShown && wasInfShown && !forceAll) {
+    // Values and the Start/Pause label can change on any action: rows are cheap.
+    drawInfStatus(false);
+    for (uint8_t r = 0; r < INF_ROW_COUNT; r++) {
+      if (r == menu.infRow || r == lastInfRow || r == INF_ROW_RUN || r == INF_ROW_DOSE || r == INF_ROW_DONE ||
+          r == INF_ROW_TOTAL)
+        drawInfRow(r);
+    }
+  } else if (infShown) {
+    drawMenuTitle("Infusion", "hold OK=back");
+    drawInfStatus(true);
+    for (uint8_t r = 0; r < INF_ROW_COUNT; r++) drawInfRow(r);
+  } else if (menu.screen == MENU_CONFIRM_VITALS) {
+    LOCK();
+    bool on = g.vitalsOn;
+    UNLOCK();
+    drawMenuTitle("Vitals", "");
+    if (on) {
+      drawMenuLine(16, "Turn vitals OFF?", ST77XX_WHITE);
+      drawMenuLine(28, "Heart rate and SpO2 stop,", COLOR_GREY);
+      drawMenuLine(38, "with their alarms. The", COLOR_GREY);
+      drawMenuLine(48, "drip keeps being watched.", COLOR_GREY);
+    } else {
+      drawMenuLine(16, "Turn vitals ON?", ST77XX_WHITE);
+      drawMenuLine(28, "Pulse oximeter restarts.", COLOR_GREY);
+    }
+    drawMenuLine(62, menu.confirmYes ? "UP/DOWN: > YES" : "UP/DOWN: > NO", ST77XX_YELLOW);
+    drawMenuLine(72, "OK to confirm", COLOR_GREY);
+  } else if (menu.screen == MENU_CONFIRM_RESET) {
+    drawMenuTitle("Reset course", "");
+    drawMenuLine(16, "Start a new infusion?", ST77XX_WHITE);
+    drawMenuLine(28, "Timer and doses done go", COLOR_GREY);
+    drawMenuLine(38, "to 0. Volume and total", COLOR_GREY);
+    drawMenuLine(48, "are kept.", COLOR_GREY);
+    drawMenuLine(62, menu.confirmYes ? "UP/DOWN: > YES" : "UP/DOWN: > NO", ST77XX_YELLOW);
+    drawMenuLine(72, "OK to confirm", COLOR_GREY);
+  } else if (menu.screen == MENU_INFO) {
+    drawMenuTitle(MENU_LABELS[menu.selected], "OK=back");
+    if (menu.selected == ITEM_BP) {
+      drawMenuLine(16, "Off", ST77XX_WHITE);
+      drawMenuLine(28, "Experimental trend", COLOR_GREY);
+      drawMenuLine(38, "indicator, not a", COLOR_GREY);
+      drawMenuLine(48, "measurement. Not in", COLOR_GREY);
+      drawMenuLine(58, "this build.", COLOR_GREY);
+    }
+  } else if (menu.screen == MENU_EVENTS) {
+    drawEvents();
+  } else if (menu.screen == MENU_WIFI) {
+    if (lastScreen != MENU_WIFI || forceAll) {
+      drawMenuTitle("Wi-Fi", "hold OK=back");
+      drawWifiStatus(true);
+    } else {
+      drawWifiStatus(false);
+    }
+    drawWifiRows();
   } else if (menu.screen == MENU_SHOW_IP) {
-    drawMenuTitle("Network", "SELECT=back");
+    drawMenuTitle("Network", "OK=back");
     drawMenuLine(16, "LAN IP", COLOR_GREY);
     drawMenuLine(26, ip[0] ? ip : "no WiFi", ST77XX_WHITE);
     drawMenuLine(42, "Hotspot", COLOR_GREY);
@@ -1461,10 +1973,299 @@ void drawMenu(const Config &live, const char *ip, bool forceAll) {
     drawMenuLine(28, "No order, +/-30%, low 10%", COLOR_GREY);
     drawMenuLine(38, "calibrated bottle size", COLOR_GREY);
     drawMenuLine(62, menu.confirmYes ? "UP/DOWN: > YES" : "UP/DOWN: > NO", ST77XX_YELLOW);
-    drawMenuLine(72, "SELECT to confirm", COLOR_GREY);
+    drawMenuLine(72, "OK to confirm", COLOR_GREY);
   }
   lastScreen = menu.screen;
   lastSelected = menu.selected;
+  lastTop = menu.top;
+  lastInfRow = menu.infRow;
+}
+
+// ---- Infusion course: apply, persist, checkpoint
+uint32_t infSavedRev = 0, infSavedMs = 0;
+bool infSaveFailed = false;
+bool infSkipStamp = false;  // the unsaved rev change came from the web or the clock: no local stamp
+
+void printInfusion(const char *what) {
+  Serial.printf("Infusion %s: state=%s elapsed=%lus dose=%umL doses=%u/%u rev=%lu startedAt=%llu%s\n", what,
+                infStateName(inf.state), (unsigned long)inf.elapsedSec(millis()), inf.doseVolumeMl, inf.dosesDone,
+                inf.dosesTotal, (unsigned long)inf.rev, (unsigned long long)inf.startedAt,
+                inf.needsStart ? " (restored paused: Press Start)" : "");
+}
+
+// what = nullptr for the quiet 30 s checkpoint.
+void saveInfusion(const char *what) {
+  if (infusionSave(inf, millis())) {
+    infSavedRev = inf.rev;
+    infSavedMs = millis();
+    if (what) printInfusion(what);
+    infSaveFailed = false;
+    infSkipStamp = false;
+  } else {
+    cfgWarning = true;
+    infSaveFailed = true;
+    infSavedMs = millis();  // serviceInfusion() waits 5 s before trying again
+    Serial.println("Infusion NOT saved: NVS write failed.");
+  }
+}
+
+uint64_t epochNowOrZero() {
+  LOCK();
+  bool synced = g.timeSynced;
+  UNLOCK();
+  return synced ? epochMs() : 0;
+}
+
+// The network that last worked, tried first after a reboot. Written only on a change.
+void serviceWifiMemory() {
+  static uint32_t last = 0;
+  if (millis() - last < 2000) return;
+  last = millis();
+  char ssid[33];
+  LOCK();
+  strlcpy(ssid, g.wifiSsid, sizeof(ssid));
+  bool changed = ssid[0] && strcmp(ssid, wifiLastGood) != 0;
+  UNLOCK();
+  if (!changed) return;
+  Preferences p;
+  if (p.begin("vfwifi", false)) {
+    p.putString("last", ssid);
+    p.end();
+  }
+  LOCK();
+  strlcpy(wifiLastGood, ssid, sizeof(wifiLastGood));
+  UNLOCK();
+  Serial.printf("WiFi: last good network is now %s\n", ssid);
+}
+
+void stampLocal(SyncMeta &m, const char *key) {
+  syncStampLocal(m, epochNowOrZero(), logbook.boot, millis());
+  if (!syncMetaSave(key, m)) Serial.printf("Sync stamp %s NOT saved: NVS write failed.\n", key);
+}
+
+// Saves on every change and every 30 s while running; fills startedAt at NTP sync.
+// A change made here on the unit (rev moved, not by the web) is stamped for sync.
+void serviceInfusion() {
+  uint64_t epoch = inf.startedAtPending ? epochNowOrZero() : 0;
+  if (epoch && inf.clockSynced(millis(), epoch)) {
+    infSkipStamp = true;  // not a change made by anyone
+    saveInfusion("startedAt filled at clock sync");
+  }
+  if (infSaveFailed && millis() - infSavedMs < 5000) return;
+  if (inf.rev != infSavedRev) {
+    if (!infSkipStamp) stampLocal(metaInf, "inf");
+    saveInfusion("saved");
+  } else if (inf.state == INF_RUNNING && millis() - infSavedMs >= INF_SAVE_EVERY_MS) {
+    saveInfusion(nullptr);
+  }
+}
+
+// ---- Unusual flow events (flow_events.h)
+enum FlowSim : uint8_t { FSIM_OFF, FSIM_FAST, FSIM_SLOW, FSIM_STALL, FSIM_JUMP };
+uint8_t flowSim = FSIM_OFF;       // serial "flow sim ..."
+uint32_t flowSimStartMs = 0;
+FlowEventDetector flowDet;
+
+void playAlertFlowEvent() {  // medium priority: two mid tones
+  playTone(900, 150);
+  playSilence(120);
+  playTone(900, 150);
+}
+
+// Once a second from loop(). The simulation replaces only the detector's input;
+// the alarms and the live data keep the real readings.
+void serviceFlowEvents() {
+  static uint32_t last = 0;
+  if (millis() - last < 1000) return;
+  last = millis();
+  State s;
+  LOCK();
+  s = g;
+  UNLOCK();
+  FlowInput in = {millis(), s.grossG, s.flowMlPerHr, s.hxConnected && s.tared, s.bottlePresent, s.bottleEmpty,
+                  inf.state == INF_RUNNING, s.cfg.rxMlHr, s.cfg.devPct};
+  if (flowSim != FSIM_OFF) {
+    uint32_t t = millis() - flowSimStartMs;
+    in.hxOk = in.present = true;
+    in.empty = false;
+    if (flowSim == FSIM_FAST) in.flowMlHr = in.rxMlHr * 2.0f;
+    else if (flowSim == FSIM_SLOW) in.flowMlHr = in.rxMlHr * 0.3f + 2.0f;
+    else if (flowSim == FSIM_STALL) {
+      in.flowMlHr = 0;
+      in.running = true;
+    } else if (flowSim == FSIM_JUMP) {
+      // A 25 g bump for one second, once the (simulated) bottle has been stable 10 s.
+      in.grossG = 100.0f + ((t >= 11000 && t < 12000) ? 25.0f : 0.0f);
+      if (t >= 20000) {
+        flowSim = FSIM_OFF;
+        Serial.println("flow sim jump: done (sim off)");
+      }
+    }
+  }
+  FlowEvent ev;
+  if (!flowDet.update(in, ev)) return;
+  EventRec r = {ev.startMs, logbook.boot, ev.type, 0, ev.durationS, ev.expectedFlow, ev.peakFlow};
+  eventsLog.append(r);
+  bannerEventType = ev.type;
+  bannerEventMs = millis();
+  playAlertFlowEvent();
+  Serial.printf("Unusual flow: %s (%us, flow %.1f mL/hr, order %u)%s\n", flowEventName(ev.type), ev.durationS,
+                ev.peakFlow, ev.expectedFlow, flowSim ? " [simulated]" : "");
+}
+
+void printEvents() {
+  EventRec list[EVT_RECENT];
+  uint8_t n = eventsLog.copyRecent(list);
+  Serial.printf("EVENTS %u shown, %lu waiting to upload\n", n, (unsigned long)eventsLog.backlog());
+  for (uint8_t i = 0; i < n; i++) {
+    Serial.printf("  boot %u +%lus %s %us peak %.1f order %u\n", list[i].boot, (unsigned long)(list[i].upMs / 1000),
+                  flowEventName(list[i].type), list[i].durationS, list[i].peak, list[i].expected);
+  }
+}
+
+// Vitals on/off from the TFT, serial or the web. Saved in NVS "vfvit".
+// True when it changed.
+bool setVitals(bool on, const char *from) {
+  LOCK();
+  bool was = g.vitalsOn;
+  g.vitalsOn = on;
+  UNLOCK();
+  if (was == on) return false;
+  Preferences p;
+  if (p.begin("vfvit", false)) {
+    p.putBool("on", on);
+    p.end();
+  }
+  Serial.printf("Vitals %s (%s)\n", on ? "ON" : "OFF", from);
+  return true;
+}
+
+void printSyncStatus() {
+  ControlSnapshot r;
+  int code;
+  uint32_t ago;
+  LOCK();
+  r = ctlLast;
+  code = ctlLastCode;
+  ago = ctlLastMs ? millis() - ctlLastMs : 0;
+  UNLOCK();
+  Serial.printf("SYNC local  infusion rev=%lu updatedAt=%llu by=%s%s | cfg updatedAt=%llu by=%s%s\n",
+                (unsigned long)inf.rev, (unsigned long long)metaInf.updatedAt, metaInf.byWeb ? "web" : "device",
+                metaInf.pending ? " (pending NTP)" : "", (unsigned long long)metaCfg.updatedAt,
+                metaCfg.byWeb ? "web" : "device", metaCfg.pending ? " (pending NTP)" : "");
+  Serial.printf("SYNC local  vitalsOn=%d updatedAt=%llu by=%s%s | remote vitalsOn %s updatedAt=%llu\n", g.vitalsOn,
+                (unsigned long long)metaVit.updatedAt, metaVit.byWeb ? "web" : "device",
+                metaVit.pending ? " (pending NTP)" : "",
+                !r.vitalsOn.present ? "absent" : !r.vitalsOn.valid ? "INVALID" : r.vitalsOn.v ? "true" : "false",
+                (unsigned long long)r.vitalsOn.updatedAt);
+  Serial.printf("SYNC remote last GET %d, %lus ago | infusion %s rev=%lu updatedAt=%llu | cfg %s updatedAt=%llu\n",
+                code, (unsigned long)(ago / 1000),
+                !r.inf.present ? "absent" : r.inf.valid ? infStateName(r.inf.state) : "INVALID", (unsigned long)r.inf.rev,
+                (unsigned long long)r.inf.updatedAt, !r.cfg.present ? "absent" : r.cfg.valid ? "ok" : "INVALID",
+                (unsigned long long)r.cfg.updatedAt);
+}
+
+void applyRemoteCfg(const RemoteCfg &r) {
+  const uint16_t want[] = {r.rxMlHr, r.devPct, r.lowPct, r.volumeMl};
+  static const ConfigField FIELDS[] = {CF_RX, CF_DEV, CF_LOW, CF_VOLUME};
+  for (uint8_t i = 0; i < 4; i++) {
+    LOCK();
+    uint16_t have = configGet(g.cfg, FIELDS[i]);
+    UNLOCK();
+    // Only real changes: an unchanged bottle size keeps following the calibration.
+    if (have == want[i]) continue;
+    if (!configSaveField(FIELDS[i], want[i])) {
+      cfgWarning = true;
+      Serial.println("Web setting NOT saved: NVS write failed.");
+      continue;
+    }
+    LOCK();
+    configSet(g.cfg, FIELDS[i], want[i]);
+    UNLOCK();
+    Serial.printf("Setting from web: %s=%u\n", configKey(FIELDS[i]), want[i]);
+  }
+}
+
+// loop(): restamp changes made before NTP, apply newer web copies (held while an
+// edit screen is open), and copy the course into the state the PUT reads.
+void serviceSync() {
+  static uint32_t last = 0;
+  if (millis() - last < 250) return;
+  last = millis();
+
+  uint64_t epoch = epochNowOrZero();
+  if (epoch) {
+    SyncMeta *metas[] = {&metaInf, &metaCfg, &metaVit};
+    const char *keys[] = {"inf", "cfg", "vit"};
+    for (uint8_t i = 0; i < 3; i++) {
+      if (!metas[i]->pending) continue;
+      bool approx;
+      int64_t bootEpoch = metas[i]->pendingBoot == logbook.boot ? 0 : logbook.bootEpoch(metas[i]->pendingBoot, approx);
+      if (syncRestamp(*metas[i], logbook.boot, millis(), epoch, bootEpoch)) syncMetaSave(keys[i], *metas[i]);
+    }
+  }
+
+  bool fresh;
+  LOCK();
+  fresh = ctlFresh;
+  UNLOCK();
+  if (fresh && !menu.isEditing()) {
+    ControlSnapshot c;
+    LOCK();
+    c = ctlInbox;
+    ctlFresh = false;
+    UNLOCK();
+    static uint64_t warnedInf = 1, warnedCfg = 1;  // log an invalid copy once
+    if (c.inf.present && !c.inf.valid && warnedInf != c.inf.updatedAt) {
+      warnedInf = c.inf.updatedAt;
+      Serial.println("control/infusion ignored: missing or out-of-range field");
+    }
+    if (c.cfg.present && !c.cfg.valid && warnedCfg != c.cfg.updatedAt) {
+      warnedCfg = c.cfg.updatedAt;
+      Serial.println("control/cfg ignored: missing or out-of-range field");
+    }
+    if (c.inf.valid && remoteIsNewer(c.inf.updatedAt, c.inf.rev, metaInf, inf.rev, true)) {
+      infApplyRemote(inf, c.inf, millis(), epoch);
+      infSkipStamp = true;  // a web change, not one made on the unit
+      syncTakeRemote(metaInf, c.inf.updatedAt);
+      syncMetaSave("inf", metaInf);
+      saveInfusion("from web");
+      if (menu.screen == MENU_INFUSION) {  // show it at once
+        Config live;
+        LOCK();
+        live = g.cfg;
+        UNLOCK();
+        drawMenu(live, "", true);
+      }
+    }
+    if (c.vitalsOn.present && !c.vitalsOn.valid) {
+      static uint64_t warnedVit = 1;
+      if (warnedVit != c.vitalsOn.updatedAt) Serial.println("control/vitalsOn ignored: missing or invalid field");
+      warnedVit = c.vitalsOn.updatedAt;
+    }
+    if (c.vitalsOn.valid && remoteIsNewer(c.vitalsOn.updatedAt, 0, metaVit, 0, false)) {
+      setVitals(c.vitalsOn.v, "web");
+      syncTakeRemote(metaVit, c.vitalsOn.updatedAt);
+      syncMetaSave("vit", metaVit);
+    }
+    if (c.cfg.valid && remoteIsNewer(c.cfg.updatedAt, 0, metaCfg, 0, false)) {
+      applyRemoteCfg(c.cfg);
+      syncTakeRemote(metaCfg, c.cfg.updatedAt);
+      syncMetaSave("cfg", metaCfg);
+    }
+  }
+
+  LOCK();
+  g.infSnap.state = inf.state;
+  g.infSnap.elapsedSec = inf.elapsedSec(millis());
+  g.infSnap.startedAt = inf.startedAt;
+  g.infSnap.doseVolumeMl = inf.doseVolumeMl;
+  g.infSnap.dosesTotal = inf.dosesTotal;
+  g.infSnap.dosesDone = inf.dosesDone;
+  g.infSnap.rev = inf.rev;
+  g.infSnap.updatedAt = metaInf.updatedAt;
+  g.infSnap.byWeb = metaInf.byWeb;
+  UNLOCK();
 }
 
 void serviceMenu() {
@@ -1476,7 +2277,53 @@ void serviceMenu() {
   UNLOCK();
 
   MenuOutput out;
-  menu.tick(millis(), digitalRead(BTN_UP) == LOW, digitalRead(BTN_DOWN) == LOW, digitalRead(BTN_SELECT) == LOW, live, out);
+  LOCK();
+  menu.wifiRows = wifiListN;
+  UNLOCK();
+  if (menu.screen == MENU_EVENTS) menu.eventRows = eventsLog.recentN;
+  menu.tick(millis(), digitalRead(BTN_UP) == LOW, digitalRead(BTN_DOWN) == LOW, digitalRead(BTN_SELECT) == LOW, live, out,
+            &inf);
+
+  // Infusion actions and edits; serviceInfusion() saves them.
+  if (out.infAction == INF_ACT_RUN) inf.toggleRun(millis(), epochNowOrZero());
+  else if (out.infAction == INF_ACT_DOSE) inf.doseDone(millis());
+  else if (out.infAction == INF_ACT_RESET) inf.reset();
+  if (out.infSave && !inf.setField(out.infField, out.infValue, millis()))
+    Serial.printf("Infusion edit rejected: field %u value %u\n", out.infField, out.infValue);
+
+  if (out.toggleVitals) {
+    LOCK();
+    bool on = g.vitalsOn;
+    UNLOCK();
+    if (setVitals(!on, "TFT")) stampLocal(metaVit, "vit");
+  }
+
+  // Wi-Fi screen requests; netTask does the work.
+  if (out.wifiOpened || out.wifiRescan) {
+    LOCK();
+    wifiScanRequest = true;
+    wifiScanState = WS_SCANNING;
+    UNLOCK();
+  }
+  if (out.wifiPick >= 0) {
+    LOCK();
+    WifiEntry e = out.wifiPick < wifiListN ? wifiList[out.wifiPick] : WifiEntry{};
+    bool ok = e.ssid[0] && wifiCanJoin(e);
+    if (ok) {
+      wifiJoinEntry = e;
+      wifiJoinRequest = true;
+    }
+    UNLOCK();
+    if (!e.ssid[0]) {
+      // the list changed under the cursor: nothing to do
+    } else if (ok) {
+      char line[27];
+      snprintf(line, sizeof(line), "%.21s...", e.ssid);
+      wifiNote("Joining", line);
+    } else {
+      wifiNote("Not saved - add in", "secrets.h and reflash");
+    }
+  }
 
   // A rejected or failed edit keeps the previous setting, so the alarms always run
   // on valid limits.
@@ -1487,6 +2334,7 @@ void serviceMenu() {
       live = g.cfg;
       UNLOCK();
       Serial.printf("Setting saved: %s=%u\n", configKey(out.field), out.value);
+      stampLocal(metaCfg, "cfg");
     } else {
       cfgWarning = true;
       Serial.println("Setting NOT saved: NVS write failed.");
@@ -1501,6 +2349,7 @@ void serviceMenu() {
       UNLOCK();
       cfgWarning = false;
       Serial.println("Settings back to factory defaults.");
+      stampLocal(metaCfg, "cfg");
     } else {
       cfgWarning = true;
       Serial.println("Factory defaults NOT applied: NVS write failed.");
@@ -1513,6 +2362,10 @@ void serviceMenu() {
     drawMenu(live, ip, true);
   } else if (out.changed) {
     drawMenu(live, ip, false);
+  } else if (menu.screen == MENU_INFUSION || menu.screen == MENU_INF_EDIT) {
+    drawInfStatus(false);  // the running timer; redraws only when the text changes
+  } else if (menu.screen == MENU_WIFI) {
+    refreshWifiScreen();
   }
 }
 
@@ -1520,7 +2373,7 @@ void serviceMenu() {
 // Setup / loop
 // =====================================================================
 void setupWiFiAndTime() {
-  showBootStatus("WiFi", String("Connecting to ") + WIFI_SSID + "...");
+  showBootStatus("WiFi", "Looking for saved networks...");
   // Hospital WiFi (station) plus the bedside hotspot (access point).
   WiFi.mode(WIFI_AP_STA);
   String apSsid = String("DripTrace-") + BED_ID;
@@ -1529,9 +2382,20 @@ void setupWiFiAndTime() {
   } else {
     Serial.println("Hotspot failed to start (AP_PASSWORD needs 8+ characters).");
   }
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  // 15 s at most, scan included. No saved network in range: no waiting at all,
+  // straight to Home; netTask rescans every 30 s.
   uint32_t t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(250);
+  wifiPublishScan(WiFi.scanNetworks(false));
+  char prefer[33];
+  strlcpy(prefer, wifiLastGood, sizeof(prefer));
+  int pick = wifiPickAuto(wifiList, wifiListN, prefer);
+  if (pick >= 0) {
+    showBootStatus("WiFi", String("Connecting to ") + wifiList[pick].ssid + "...");
+    wifiJoin(wifiList[pick], "boot");
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(250);
+  } else {
+    wifiJoinBlind(prefer);  // a hidden network can still join in the background
+  }
   if (WiFi.status() == WL_CONNECTED) {
     Serial.printf("WiFi connected, IP %s, RSSI %d\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
     showBootStatus("WiFi", "Connected", ST77XX_GREEN);
@@ -1587,9 +2451,36 @@ void setup() {
   if (!g.cfg.volumeSet) g.cfg.volumeMl = calibratedVolumeMl();
   Serial.printf("Settings: rate %u mL/hr, tolerance %u%%, low %u%%, bottle %u mL%s\n", g.cfg.rxMlHr, g.cfg.devPct,
                 g.cfg.lowPct, g.cfg.volumeMl, cfgWarning ? " (NVS warning, using defaults)" : "");
+  if (!infusionLoad(inf)) {
+    cfgWarning = true;
+    Serial.println("Infusion record unreadable: starting a fresh course.");
+  }
+  infSavedRev = inf.rev;
+  printInfusion("loaded");
+  syncMetaLoad("inf", metaInf);
+  syncMetaLoad("cfg", metaCfg);
+  syncMetaLoad("vit", metaVit);
+  {
+    Preferences p;
+    g.vitalsOn = true;  // default: on
+    if (p.begin("vfvit", true)) {
+      g.vitalsOn = p.getBool("on", true);
+      p.end();
+    }
+    if (!g.vitalsOn) Serial.println("Vitals are OFF (menu Vitals, serial 'vitals on' or the website to switch on).");
+  }
   setupLoadCell();
   showBootStatus("Storage", "Mounting offline log...");
   logbook.begin();
+  eventsLog.begin(logbook.ok);
+  {
+    Preferences p;
+    if (p.begin("vfwifi", true)) {
+      p.getString("last", wifiLastGood, sizeof(wifiLastGood));
+      p.end();
+    }
+    Serial.printf("WiFi: %u saved network(s), last good '%s'\n", WIFI_NETS_COUNT, wifiLastGood);
+  }
   setupWiFiAndTime();
 
   Serial.println("Rhythm model self-test:");
@@ -1635,7 +2526,8 @@ void calibrate(bool empty) {
                 calEmptyG, calFullG, (calFullG - calEmptyG) / FLUID_DENSITY_G_PER_ML);
 }
 
-// Serial commands: "sim regular|irregular|unresponsive|off", "baseline reset".
+// Serial commands: "sim regular|irregular|unresponsive|off", "baseline reset", "inf show", "sync status",
+// "vitals on|off", "flow sim fast|slow|stall|jump|off", "events show".
 void serviceSerial() {
   static String line;
   while (Serial.available()) {
@@ -1658,6 +2550,26 @@ void serviceSerial() {
     else if (line == "mute off") setMuted(false);
     else if (line == "raw on") rawStream = true;
     else if (line == "raw off") rawStream = false;
+    else if (line == "inf show") printInfusion("now");
+    else if (line == "sync status") printSyncStatus();
+    else if (line == "events show") printEvents();
+    else if (line.startsWith("flow sim ")) {
+      String what = line.substring(9);
+      uint8_t sim = what == "fast" ? FSIM_FAST : what == "slow" ? FSIM_SLOW : what == "stall" ? FSIM_STALL
+                  : what == "jump" ? FSIM_JUMP : FSIM_OFF;
+      flowSim = sim;
+      flowSimStartMs = millis();
+      LOCK();
+      uint16_t rx = g.cfg.rxMlHr;
+      UNLOCK();
+      if ((sim == FSIM_FAST || sim == FSIM_SLOW) && !rx) Serial.println("flow sim: fast/slow need an order: set Rate mL/hr in the menu");
+      const char *after = sim == FSIM_FAST || sim == FSIM_SLOW ? "event after 60 s"
+                        : sim == FSIM_STALL ? "event after 180 s" : sim == FSIM_JUMP ? "event after about 15 s" : "off";
+      Serial.printf("flow sim %s: %s\n", sim ? what.c_str() : "off", after);
+    }
+    else if (line == "vitals on" || line == "vitals off") {
+      if (setVitals(line == "vitals on", "serial")) stampLocal(metaVit, "vit");
+    }
     if (line.length()) Serial.printf("cmd '%s' -> sim=%u\n", line.c_str(), simMode);
     line = "";
   }
@@ -1667,6 +2579,10 @@ void loop() {
   serviceLoadCell();
   serviceAlarmEngine();
   serviceMenu();
+  serviceInfusion();
+  serviceSync();
+  serviceFlowEvents();
+  serviceWifiMemory();
   updateDisplayAndAlarms();
   serviceSerial();
   logSecond();
