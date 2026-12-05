@@ -132,3 +132,12 @@ No hardware tonight: no board-test stops after Phase 2 or 4. Run Phases 3, 4, 5,
   4. Still open from earlier: FIRMWARE_QUESTIONS.md missing; Firebase project choice; database rules not deployed.
 - Next: owner board test (docs/BOARD_TEST.md). Freeze Sat 5 Dec 2026 12:00 IST; anything failing then gets switched off.
 - Per-commit check (clean `git worktree` checkout of each commit, secrets.example.h as secrets.h): `43aa76c` PC tests pass and compile OK (1,191,863 B); `a5cc570` PC tests pass, compile **not finished**: Claude Code stopped the job because the PC ran low on memory. `b16c7a4`, `0d0a988`, `53d60c5` not checked this way. Each of them did compile in the main tree right before its commit, with exactly the files that were committed. If a checkout fails to build, report the commit.
+
+## 2026-12-04 18:50 · Claude (chat)
+- Buttons moved: DOWN GPIO16 -> GPIO42, OK/SELECT GPIO9 -> GPIO2 (UP stays GPIO4). Changed the BTN_ defines in firmware/vitalflow_v4/vitalflow_v4.ino and the pin lists in docs/BOARD_TEST.md, docs/prompts/FIRMWARE_PROMPT.md, docs/TFT_BRINGUP.md. GPIO 2 and 42 were unused. Not compiled or flashed yet.
+
+## 2026-12-04 18:55 · Claude (chat)
+- Added firmware/button_tft_test/button_tft_test.ino: standalone test that shows UP (GPIO4), DOWN (GPIO42) and OK (GPIO2) live on the TFT (INITR_BLACKTAB, rotation 3), counts presses, shows the 1.5 s long-OK bar, warns if a pin reads LOW at boot, and logs to Serial 115200. Checked with g++ against stub headers only; not built with the ESP32 core or flashed yet.
+
+## 2026-12-05 16:20 · Claude (chat)
+- Added firmware/all_hw_test/all_hw_test.ino: one standalone sketch that tests TFT, UP/DOWN/SELECT (GPIO4/42/2), HX711 (DT40/SCK41, no library), MAX30102 (0x57, part ID then live IR/RED) and the MAX98357A amp (beep at boot and on SELECT) with the current pin map (TFT RST5, DC6). Checked with g++ against stub headers only (compiles, no warnings); not built with the ESP32 core or flashed yet.
