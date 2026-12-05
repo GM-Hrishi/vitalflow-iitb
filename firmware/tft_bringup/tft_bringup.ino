@@ -12,8 +12,8 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7735.h>
 
-#define TFT_RST  6
-#define TFT_DC   7
+#define TFT_RST  5
+#define TFT_DC   6
 #define TFT_CS   10
 #define TFT_MOSI 11
 #define TFT_SCLK 12

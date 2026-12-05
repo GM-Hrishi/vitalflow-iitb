@@ -118,8 +118,8 @@
 
 // ================= Pins (locked, all tested) =================
 #define TFT_CS    10
-#define TFT_DC    7
-#define TFT_RST   6
+#define TFT_DC    6
+#define TFT_RST   5
 #define TFT_SCLK  12
 #define TFT_MOSI  11
 #define I2C_SDA   38
@@ -130,8 +130,8 @@
 #define I2S_LRC   21
 #define I2S_DOUT  47
 #define BTN_UP     4   // buttons: other side to GND, INPUT_PULLUP
-#define BTN_DOWN   16
-#define BTN_SELECT 9
+#define BTN_DOWN   42
+#define BTN_SELECT 2
 
 // ================= WiFi / Firebase =================
 #include "wifi_select.h"  // struct WifiNet, used by secrets.h

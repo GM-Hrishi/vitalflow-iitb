@@ -30,7 +30,7 @@ Some modules print `SDA` and `SCL` on the SPI pins. These are still MOSI and SCL
 ## Pin conflicts on the N16R8
 
 - [ ] **GPIO35, GPIO36 and GPIO37 are reserved for octal PSRAM on the N16R8 and must not be used.** None of the display pins use them. Check that no jumper landed on them.
-- [ ] GPIO6, 7, 10, 11 and 12 are not wired to anything else (HX711 is 40/41, MAX30102 is 38/39, MAX98357A is 20/21/47, buttons are 4/16/9).
+- [ ] GPIO6, 7, 10, 11 and 12 are not wired to anything else (HX711 is 40/41, MAX30102 is 38/39, MAX98357A is 20/21/47, buttons are 4/42/2).
 
 ## SPI bus
 

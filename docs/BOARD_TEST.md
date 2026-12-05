@@ -32,7 +32,7 @@ git checkout finale/firmware  # when done
 
 Serial monitor: COM3, 115200 baud, line ending "Newline". The Arduino IDE serial monitor works.
 
-**Buttons.** UP = GPIO4, DOWN = GPIO16, OK = SELECT (GPIO9).
+**Buttons.** UP = GPIO4, DOWN = GPIO42, OK = SELECT (GPIO2).
 - A **short OK** (under 1.5 s) acts when you **release** it.
 - **Holding OK** fires at 1.5 s while you are still holding it:
   - on Home it opens the menu;
