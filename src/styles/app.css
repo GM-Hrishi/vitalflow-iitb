@@ -1,0 +1,86 @@
+/* App-level rules on top of the design system. Values come from tokens.css. */
+:root {
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  /* The fontsource variable file registers Fraunces under this name. */
+  --font-display: "Fraunces Variable", "Fraunces", Georgia, "Times New Roman", serif;
+  color-scheme: light;
+}
+[data-theme="night"] { color-scheme: dark; }
+
+html, body, #root { height: 100%; }
+body { margin: 0; background: var(--bg); }
+
+.vf-shell { display: flex; flex-direction: column; min-height: 100dvh; }
+.vf-shell > main { flex: 1; }
+.vf-shell > .vf-tabbar { position: sticky; bottom: 0; z-index: 2; }
+
+.vf-skip {
+  position: absolute; left: var(--space-2); top: var(--space-2); z-index: 10;
+  transform: translateY(-200%);
+}
+.vf-skip:focus { transform: none; }
+
+.vf-top-spacer { flex: 1; }
+.vf-top .vf-btn-icon { background: transparent; border-color: transparent; color: var(--ink); }
+.vf-top .vf-btn-icon:hover { background: var(--sunken); }
+
+.vf-demo-note { flex: none; }
+.vf-pagehead { display: flex; flex-direction: column; gap: var(--space-1); }
+.vf-pagehead h1 { font: var(--text-title-l); font-family: var(--font-display); font-weight: 600; margin: 0; }
+@container vf (min-width: 720px) {
+  .vf-pagehead h1 { font-size: 36px; line-height: 40px; }
+}
+.vf-stack { display: flex; flex-direction: column; gap: var(--space-3); }
+.vf-list { border: 1px solid var(--line); border-radius: var(--radius-l); overflow: hidden; background: var(--surface); }
+.vf-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.vf-narrow { max-width: 560px; }
+
+/* Severity colour for text values (always paired with an icon or word elsewhere). */
+.vf-sev-caution { color: var(--caution); }
+.vf-sev-critical { color: var(--critical); }
+
+/* Flow chart */
+.vf-chart { margin: 0; display: flex; flex-direction: column; gap: var(--space-2); min-height: 288px; }
+.vf-chart-state { min-height: 240px; display: flex; flex-direction: column; justify-content: center; }
+.vf-chart-svg { display: block; max-width: 100%; }
+.vf-chart-grid { stroke: var(--line); stroke-width: 1; }
+.vf-chart-text { fill: var(--ink-muted); font: 400 12px/16px var(--font-sans); }
+.vf-chart-halo { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; fill: var(--ink); }
+.vf-chart-band { fill: var(--primary-tint); stroke: var(--primary); stroke-width: 1; stroke-dasharray: 4 3; }
+.vf-chart-line { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.vf-chart-dot { fill: var(--ink); stroke: var(--surface); stroke-width: 2; }
+
+/* Bed detail */
+.vf-detail { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+@container vf (min-width: 1100px) {
+  .vf-detail { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: var(--space-5); }
+}
+.vf-detail-col { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.vf-hero { display: flex; gap: var(--space-4); align-items: center; flex-wrap: wrap; }
+.vf-hero-main { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; flex: 1; }
+.vf-readouts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.vf-subhead { margin: 0; font: var(--text-title-m); font-family: var(--font-display); font-weight: 600; }
+.vf-alarm-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.vf-alarm-list li { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-2) 0; }
+.vf-alarm-list li + li { border-top: 1px solid var(--line); }
+.vf-bp { border: 1px dashed var(--line-strong); border-radius: var(--radius-m); padding: var(--space-2) var(--space-3); }
+.vf-summary { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; }
+/* Last known values from a unit that has gone quiet: dimmed, never styled as live. */
+.vf-stale .vf-num-xl, .vf-stale .vf-num-l, .vf-stale .vf-num-m, .vf-stale .vf-vital-val { color: var(--ink-muted); }
+
+/* Events log: cards on phones, a table from 720 px. */
+.vf-events-what { display: inline-flex; align-items: center; gap: var(--space-2); }
+.vf-event { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); padding: var(--space-3) var(--space-4); background: var(--surface); }
+.vf-events-table { display: none; }
+@container vf (min-width: 720px) {
+  .vf-events-table { display: block; }
+  .vf-events-cards { display: none; }
+}
+
+.vf-footer { padding: var(--space-4); font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+@container vf (min-width: 720px) { .vf-footer { padding: var(--space-4) var(--space-5); } }
+@container vf (min-width: 1100px) { .vf-footer { max-width: 1280px; margin: 0 auto; width: 100%; padding: var(--space-4) var(--space-7); } }
+
+/* Touch targets of at least 44 px (the design's segmented buttons are 40 px, the brand link 24 px). */
+.vf-brand { min-height: var(--touch); }
+.vf-seg button { min-height: var(--touch); min-width: var(--touch); }

@@ -1,0 +1,10 @@
+<!-- @dsCard group="Forms" height=200 subtitle="on · off · disabled" -->
+<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@9..144,600,0,0&amp;family=IBM+Plex+Sans:wght@400;600;700&amp;display=swap">
+<style>body{margin:0}.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.col{display:flex;flex-direction:column;gap:12px}.cap{font:12px/16px var(--font-sans);color:var(--ink-muted);margin-bottom:4px}</style></head>
+<body><div class="vf" style="padding:16px;background:var(--bg);min-height:100%">
+<div class="col" style="max-width:520px">
+<button class="vf-switch" role="switch" aria-checked="true"><span class="vf-switch-track"></span><span><b>Vitals (HR and SpO₂)</b><br><span class="vf-small vf-muted">Finger sensor on. Alarms for HR use the unit's limits.</span></span></button>
+<button class="vf-switch" role="switch" aria-checked="false"><span class="vf-switch-track"></span><span><b>BP estimate</b> <span class="vf-tag vf-tag-exp"><span class="vf-i vf-i-flask vf-i-s" aria-hidden="true"></span>Experimental</span><br><span class="vf-small vf-muted">Off by default. Never used for alarms.</span></span></button>
+<button class="vf-switch" role="switch" aria-checked="false" disabled><span class="vf-switch-track"></span><span>Vitals (disabled: unit offline)</span></button>
+</div>
+</div></body></html>

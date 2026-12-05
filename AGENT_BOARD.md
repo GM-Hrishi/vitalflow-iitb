@@ -141,3 +141,53 @@ No hardware tonight: no board-test stops after Phase 2 or 4. Run Phases 3, 4, 5,
 
 ## 2026-12-05 16:20 · Claude (chat)
 - Added firmware/all_hw_test/all_hw_test.ino: one standalone sketch that tests TFT, UP/DOWN/SELECT (GPIO4/42/2), HX711 (DT40/SCK41, no library), MAX30102 (0x57, part ID then live IR/RED) and the MAX98357A amp (beep at boot and on SELECT) with the current pin map (TFT RST5, DC6). Checked with g++ against stub headers only (compiles, no warnings); not built with the ESP32 core or flashed yet.
+
+## 2026-12-03 22:15 IST - web agent (Claude Code), Step 0 done, owner said go
+Branch `finale/web` (worktree vitalflow-iitb-web). Plan: `docs/WEB_PLAN.md`. No push, no deploy, no firmware/ or firebase/ edits.
+- Baseline: `npm ci` OK; `npm run build` fails with UNRESOLVED_ENTRY index.html (repo has no app entry, only src/lib and src/config). Phase 1 adds it.
+- Owner decisions: firmware alarm tiers mirrored (High: patient-unresponsive, hr-low, bottle-empty, flow-stopped; Medium: hr-high, irregular-rhythm, hr-out-of-range, flow-high, flow-low, low-volume; web adds Offline and Weight-sensor-offline). Bed list discovered from `beds/` keys, no patient ID. A1 to A10 approved. Only new dependency: `@fontsource/ibm-plex-sans` (design system font, self-hosted).
+- Contract note for the firmware agent (no change requested): only `beds/<bed>/infusion` carries `updatedBy`, so the web detects "Applied by unit" for cfg, vitalsOn and bpOn by value match (bpCal: `bpEst.calAt === at`).
+- Unrelated problems found (not fixed): package.json scripts `dev:app` and `build:app` point at a missing `vite.mobile.config.js`; unused packages in package.json (Geist, Inter, number-flow, motion, Tailwind, recharts); `npm audit` reports vulnerabilities; legacy files unused after the new data layer (alertLog.js, flowExceptions.js, validateBed.js, store.js registry code).
+- CONTRACT vs prompt: prompt said hrOutOfRange is High; firmware rules.h makes `hr-out-of-range` Medium. Owner chose to mirror firmware.
+
+### Web Phase 1 (2026-12-03 IST) - web agent, done
+- Added index.html, public/ (favicon, robots.txt disallow all: patient dashboard), src/main.jsx, App.jsx (react-router, lazy routes), styles (tokens.css copied from the design, components.css from bundle.css, fonts self-hosted: Fraunces variable + IBM Plex Sans latin 400/600), AppChrome, theme switch (light/night, follows OS, stored in localStorage), skeleton, 404 and error pages, "Demo data" badge when env config is missing.
+- Removed src/lib/useRouteTheme.js (forced light; replaced by src/lib/theme.js).
+- Tools: `tools/contrast/check-contrast.mjs` (all token text pairs >= 4.5:1, control edges >= 3:1, both themes: passes); `tools/shot/shoot.mjs` (screenshots and console errors via installed Chrome over DevTools protocol, no dependency; on Git Bash set MSYS_NO_PATHCONV=1).
+- Verified: build passes; both themes render at 360/768/1280; no console errors; no horizontal scroll. Not real-data tested (no Firebase project).
+- Route pages are skeleton stubs until Phases 3, 4 and 5.
+- SEO items skipped, not applicable (login-less live ward dashboard, noindex): canonical URLs, structured data, sitemap, backlinks, author bio. OG image skipped for now (no image asset; og tags carry title and description); will add a WebP only if time allows.
+
+### Web Phase 2 (2026-12-03 IST) - web agent, done
+- New: `alarms.js` (firmware name to tier, icon, words; vitals off drops vitals alarms; weight sensor offline drops bottle/flow alarms and adds its own medium alarm; a dead unit shows only "Unit offline"), `bedState.js` (receive-time offline, ingest, sort), `mockWard.js` (15 demo beds covering every alarm, infusion state, vitals off, offline), `tests/`. Edited: `reading.js` (full contract), `firebase.js` (control/events paths, `isMockMode`), `constants.js` (`UNIT_OFFLINE_AFTER_MS`), `telemetry.jsx` rewritten (beds/, control/, events/, history/; 10 s unreachable state with retry; no demo fallback when config exists), `package.json` (test script `node --test`).
+- Left untouched and unused (A5): store.js, severity.js, mockBeds.js, alertLog.js, flowExceptions.js, validateBed.js.
+- Offline rule: unit offline when the browser has not seen `lastUpdated` change for 15 s (browser receive time). While the browser itself is disconnected from the database nobody is declared offline, and the clock restarts on reconnect.
+- Verified: `npm test` 37 pass; build passes; provider run in demo mode in headless Chrome (15 beds, sorted, offline bed flips at 15 s). NOT verified: anything against a real database (none exists), the unreachable timeout (checked in Phase 3 with a fake config), real `alarms` payloads.
+- History read uses the browser clock for the start of the 1 h window (`startAt(Date.now() - 1 h)` on 13-digit keys). If the browser clock is far off, the long window is empty and the chart falls back to the live buffer.
+
+### Web Phase 3 (2026-12-03 IST) - web agent, done
+- Ward overview (worst alarm first, top-alarm banner, stacked rows on phones, table from 720 px), bed detail (flow and bottle, lazy SVG flow chart with axis units, labelled ordered band, text summary, skeleton and "Collecting trend…", vitals incl. calm "Vitals off", BP trend estimate when on and calibrated, read-only infusion, order and limits), aria-live announcer (High assertive, Medium and cleared polite), data gate ("Cannot reach the database" + Retry after 10 s, no demo beds when config exists).
+- Verified: build; `npm test` 47 pass; headless Chrome screenshots at 360/768/1280 in both themes: no console errors, no horizontal scroll; demo ward covers every state. The unreachable screen was seen with a fake config (sign-in failure path). NOT verified: the 10 s timeout path itself, real data, screen-reader speech.
+- Offline bed in demo goes offline 15 s after page load (same rule as real units).
+
+### Web Phase 4 (2026-12-03 IST) - web agent, done
+- Contract check before Phase 4 (`git diff finale/web finale/firmware -- docs/CONTRACT.md`, read only): one change, `beds/<bed>/infusion.updatedAt` may be 0 (never changed since flashing). No field name, range or write path changed. No adaptation needed (the parser already accepts 0 and the UI hides a zero time).
+- Built: infusion controls on bed detail (Start/Resume, Pause, Dose done, Reset with confirm, dose volume, doses in total, doses given, Save numbers), Settings page (bed picker, order and limits form, vitals switch, BP estimate switch, cuff calibration), Sent / Applied by unit / not confirmed after 15 s / unit offline states, "Changed on the unit" notice with "Use unit value", throttle (1 s per sub-object, buttons off while a change waits for the unit, so two quick taps cannot send the same rev). Demo mode: writes are local only, UI says "Demo only, not sent to a unit"; a stand-in unit applies them 1.5 s later.
+- Write layer: `control.js` (validation, payload builders, writer limited to control/<bed>/{infusion,cfg,vitalsOn,bpOn,bpCal}), `writes.js` (status store), `formSync.js`, `controlClient.js` (the only code that calls set()).
+- Decisions for the firmware agent to know: `bpCal.at` is sent as the server timestamp (the moment the nurse saves, so the browser clock cannot trip the `<= now` rule); `Save numbers` on a finished (`done`) course sends state `paused` and lets the unit finish or reopen it from the numbers; web never sends `done`.
+- Verified: `npm test` 72 pass; build; in headless Chrome (demo mode): Sent then Applied by unit, buttons off while waiting, conflict notice and Use unit value, validation messages and disabled Save, no console errors. NOT verified: any write to a real database (rules, serverTimestamp acceptance, real unit apply timing).
+
+### Web Phase 5 (2026-12-03 IST) - web agent, done
+- Events page: all beds merged newest first, filter by bed and type, table from 720 px and cards on phones, approximate times shown with ~ plus an "Approximate time" tag on phones, no threshold numbers (the unit owns them), skeleton while connecting.
+- Verified: `npm test` 74 pass; demo events rendered at 360 and 1280; bed and type filters work; the "No events match this filter" empty state was seen. NOT seen: the "No unusual flow events" variant (no events at all), because demo mode always has events. Nothing verified against real events.
+
+### Web Phase 6 and HANDOFF (2026-12-03 IST) - web agent, finished, stopped
+Commits on finale/web (no push, no deploy): 6e3326f shell, 934ed65 data layer, 8848d3d ward and bed detail, 5074a54 controls and settings, 84a007e events, then the docs commit.
+- Verified here: `npm test` 74 pass; `npm run build` OK (no source maps, no external requests, first page about 270 kB transferred on localhost); contrast script passes every token pair in both themes; headless Chrome screenshots 360/768/1280 light and night in `docs/design/screens-built/` (42 files, demo data) with no console errors and no horizontal scroll; keyboard check (Tab reaches every control, focus ring present on all stops), one H1 and unique title per route, every input labelled, no images; footer shows the current year; touch targets 44 px (text inputs are 44 px including their border).
+- NOT verified: anything against a real database (none exists): sign-in, rules acceptance of control/ writes (especially server-timestamp `at`), the apply timing, real `alarms` payloads, real events and history; the 10 s unreachable timeout (only the sign-in-failure path was seen); the "No unusual flow events" empty variant; screen-reader speech; real phones; load time over a real network.
+- Skipped, not applicable: canonical URLs, structured data, sitemap, backlinks, author bio (login-less live dashboard, noindex). OG image not made (tags carry title and description).
+- Open items for the owner:
+  1. `firebase.json` has a header rule `/@(bed|family|admin|alerts){,/**}` for X-Robots-Tag that matches old route names, not `/bed/**`. Harmless (pages carry `noindex` meta and robots.txt disallows all) but worth fixing when hosting is set up. Not edited (out of scope).
+  2. package.json `dev:app` and `build:app` still point at a missing `vite.mobile.config.js`; unused packages remain (Geist, Inter, number-flow, motion, Tailwind, recharts). `npm audit` reports vulnerabilities. Legacy unused files: store.js, severity.js, mockBeds.js, alertLog.js, flowExceptions.js, validateBed.js.
+  3. Demo mode: the demo bed-05 shows a running infusion with an empty bottle; made-up data, not a claim about the unit.
+- Firmware agent: nothing needed. Contract note: `bpCal.at` is sent as the server timestamp; web sends `paused` when saving numbers on a `done` course; applied detection for cfg and switches is by value.

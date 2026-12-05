@@ -1,0 +1,14 @@
+<!-- @dsCard group="Forms" height=380 subtitle="default · focus · invalid · disabled · saved · changed elsewhere" -->
+<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@9..144,600,0,0&amp;family=IBM+Plex+Sans:wght@400;600;700&amp;display=swap">
+<style>body{margin:0}.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.col{display:flex;flex-direction:column;gap:12px}.cap{font:12px/16px var(--font-sans);color:var(--ink-muted);margin-bottom:4px}</style></head>
+<body><div class="vf" style="padding:16px;background:var(--bg);min-height:100%">
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 20px">
+<div class="vf-field"><label for="a">Prescribed rate</label><div class="vf-input-wrap"><input id="a" class="vf-input" inputmode="decimal" value="100"><span class="vf-input-suffix">mL/h</span></div><span class="vf-hint">From the prescription chart.</span></div>
+<div class="vf-field"><label for="b">Allowed deviation</label><div class="vf-input-wrap is-focus"><input id="b" class="vf-input" value="15"><span class="vf-input-suffix">%</span></div><span class="vf-hint">Alarm band 85 to 115 mL/h.</span></div>
+<div class="vf-field" data-state="invalid"><label for="c">Low-volume alert</label><div class="vf-input-wrap"><input id="c" class="vf-input" value="120" aria-invalid="true" aria-describedby="ce"><span class="vf-input-suffix">%</span></div><span class="vf-hint" id="ce"><span class="vf-i vf-i-medium vf-i-s" aria-hidden="true"></span>Enter a number from 5 to 50.</span></div>
+<div class="vf-field" data-state="disabled"><label for="d">Bottle size</label><div class="vf-input-wrap"><input id="d" class="vf-input" value="500" disabled><span class="vf-input-suffix">mL</span></div><span class="vf-hint">Locked while an infusion is running.</span></div>
+<div class="vf-field" data-state="saved"><label for="e">Dose volume</label><div class="vf-input-wrap"><input id="e" class="vf-input" value="250"><span class="vf-input-suffix">mL</span></div><span class="vf-hint"><span class="vf-i vf-i-check vf-i-s" aria-hidden="true"></span>Saved · sent to unit</span></div>
+<div class="vf-field" data-state="changed"><label for="f">Doses done</label><div class="vf-input-wrap"><input id="f" class="vf-input" value="2"><span class="vf-input-suffix">of 4</span></div>
+<div class="vf-note vf-note-change"><span class="vf-i vf-i-sync vf-i-s" aria-hidden="true"></span><span>Changed on the unit to <b>3</b> at 10:51. Saving will replace it. <a href="#" style="color:var(--primary);font-weight:600">Use 3</a></span></div></div>
+</div>
+</div></body></html>

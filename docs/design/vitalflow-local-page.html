@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VitalFlow unit</title>
+<style>
+:root{--bg:#f3f7f5;--s:#fff;--l:#c6d6cf;--i:#0f1f1b;--m:#4a625b;--p:#0a6b63;--c:#8a5300;--cf:#f5b83d;--r:#b42318;--rf:#b42318;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1412;--s:#121d1a;--l:#2a3b36;--i:#e3ede9;--m:#9db3ac;--p:#5cc8ba;--c:#f2be5c;--cf:#f2be5c;--r:#ff8f85;--rf:#c42b22}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--i);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;padding:12px 16px;background:var(--s);border-bottom:1px solid var(--l)}
+h1{margin:0;font-size:20px}
+small,.m{color:var(--m);font-size:14px}
+main{max-width:960px;margin:0 auto;padding:16px;display:grid;gap:12px}
+.al{display:none;padding:12px 16px;border-radius:8px;font-weight:600}
+.al.hi{display:block;background:var(--rf);color:#fff}
+.al.me{display:block;background:var(--cf);color:#2b1d00}
+.al b{display:block;font-size:12px;letter-spacing:.06em}
+.g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.g>.t:nth-child(3){grid-column:span 2}
+@media (min-width:720px){.g{grid-template-columns:repeat(3,minmax(0,1fr))}.g>.t:nth-child(3){grid-column:auto}}
+.t{background:var(--s);border:1px solid var(--l);border-radius:12px;padding:12px 16px}
+.v{font-size:32px;font-weight:600;line-height:1.2}
+.v small{font-weight:400;margin-left:2px}
+.w .v{color:var(--c)}.x .v{color:var(--r)}
+form{display:grid;gap:8px}
+label{font-weight:600;font-size:14px}
+input{font:inherit;min-height:44px;padding:0 12px;border:1px solid #6f8a82;border-radius:8px;background:var(--s);color:var(--i)}
+button{font:600 15px system-ui,sans-serif;min-height:44px;border:0;border-radius:8px;background:var(--p);color:var(--s);cursor:pointer}
+:focus-visible{outline:2px solid var(--p);outline-offset:2px}
+</style>
+</head>
+<body>
+<header><h1>VitalFlow · <span id="bed">Bed 03</span></h1><small>Unit page · works without internet</small></header>
+<main>
+<div id="al" class="al me" role="alert"><b>MEDIUM</b><span id="am">Flow too fast: 142 mL/h</span></div>
+<div class="g">
+<div class="t" id="tb"><span class="m">Bottle</span><div class="v"><span id="pct">61</span><small>%</small></div><span class="m"><span id="ml">305</span> mL left</span></div>
+<div class="t w" id="tf"><span class="m">Flow</span><div class="v"><span id="fl">142</span><small>mL/h</small></div><span class="m">prescribed <span id="rx">100</span></span></div>
+<div class="t"><span class="m">Infusion</span><div class="v" id="el">01:12:40</div><span class="m" id="ds">Running · dose 2 of 4</span></div>
+<div class="t"><span class="m">Heart rate</span><div class="v"><span id="hr">84</span><small>bpm</small></div></div>
+<div class="t"><span class="m">SpO₂</span><div class="v"><span id="sp">97</span><small>%</small></div></div>
+<div class="t"><span class="m">Sync</span><div class="v" id="bl">37</div><span class="m">readings waiting for Wi-Fi</span></div>
+</div>
+<p class="m" id="ft">Updates every 2 s</p>
+<form class="t" method="post" action="/wifi">
+<strong>Add a Wi-Fi network</strong>
+<label for="ss">Network name</label><input id="ss" name="ssid" autocomplete="off" required>
+<label for="pw">Password</label><input id="pw" name="pass" type="password" autocomplete="off">
+<button>Save to unit</button>
+<span class="m">The unit restarts its Wi-Fi to join. Monitoring does not stop.</span>
+</form>
+</main>
+<script>
+// Expected endpoint (not built yet): GET /state -> JSON with the per-bed fields.
+var $=function(i){return document.getElementById(i)};
+function p(n){return String(n).padStart(2,"0")}
+function u(d){
+ $("bed").textContent=d.label;$("pct").textContent=d.bottleEmpty?0:Math.round(d.bottlePercentRemaining);
+ $("ml").textContent=Math.round(d.bottleVolumeMl*d.bottlePercentRemaining/100);$("fl").textContent=Math.round(d.flowRateMlPerHr);$("rx").textContent=d.prescribedFlowMlPerHr;
+ var lo=d.prescribedFlowMlPerHr*(1-d.flowDeviationPct/100),hi=d.prescribedFlowMlPerHr*(1+d.flowDeviationPct/100);
+ $("tf").className="t"+(d.flowRateMlPerHr<lo||d.flowRateMlPerHr>hi?" w":"");
+ $("hr").textContent=d.finger?d.heartRate:"--";$("sp").textContent=d.finger?d.spo2:"--";
+ var s=d.infusion.elapsedSec;$("el").textContent=p(s/3600|0)+":"+p(s/60%60|0)+":"+p(s%60);
+ $("ds").textContent=d.infusion.state+" · dose "+d.infusion.dosesDone+" of "+d.infusion.dosesTotal;
+ $("bl").textContent=d.backlog;
+ var out=d.flowRateMlPerHr<lo||d.flowRateMlPerHr>hi,pr=d.bottleEmpty?"HIGH":!d.sensorOnline||out?"MEDIUM":"",a=$("al");
+ a.className="al"+(pr=="HIGH"?" hi":pr?" me":"");a.firstChild.textContent=pr;
+ $("am").textContent=d.bottleEmpty?"Bottle empty":!d.sensorOnline?"Weight sensor not responding":out?"Flow "+(d.flowRateMlPerHr>hi?"too fast":"too slow")+": "+Math.round(d.flowRateMlPerHr)+" mL/h":"";
+}
+function f(){fetch("/state").then(function(r){return r.json()}).then(u).catch(function(){$("ft").textContent="Lost contact with the unit. Retrying."})}
+setInterval(f,2000);f();
+</script>
+</body>
+</html>

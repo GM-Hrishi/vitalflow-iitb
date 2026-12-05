@@ -29,6 +29,9 @@ export const missingFirebaseConfig = REQUIRED_KEYS.filter((key) => !env[key])
 /** True when the app has enough config to talk to Firebase at all. */
 export const isFirebaseConfigured = missingFirebaseConfig.length === 0
 
+/** No config: the app shows made-up demo beds, with a visible badge. Never used as a fallback when config exists. */
+export const isMockMode = !isFirebaseConfigured
+
 const firebaseConfig = {
   apiKey: env.VITE_FIREBASE_API_KEY,
   authDomain: env.VITE_FIREBASE_AUTH_DOMAIN,
@@ -66,6 +69,12 @@ export const BEDS_PATH = env.VITE_FIREBASE_BEDS_PATH || 'beds'
 
 /** Append-only per-bed history, read by the flow-rate trend chart. */
 export const HISTORY_PATH = 'history'
+
+/** The only place the web writes: control/<bed>/{infusion, cfg, vitalsOn, bpOn, bpCal}. */
+export const CONTROL_PATH = 'control'
+
+/** Unusual-flow events written by the unit, read only here. */
+export const EVENTS_PATH = 'events'
 
 const useAnonAuth = env.VITE_FIREBASE_ANON_AUTH !== 'false'
 

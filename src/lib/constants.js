@@ -59,6 +59,13 @@ export const DROP_FACTOR_GTT_PER_ML = 20
 /** A reading older than this means the ESP32 stopped reporting. */
 export const SENSOR_STALE_AFTER_MS = 15_000
 
+/**
+ * A unit is offline when the browser has not seen its lastUpdated change for this
+ * long. Measured on the browser's own receive time, never by comparing the
+ * device clock with the browser clock.
+ */
+export const UNIT_OFFLINE_AFTER_MS = 15_000
+
 /** Below this flow, with fluid still in the bottle, the line has stopped. */
 export const FLOW_STOPPED_ML_PER_HR = 1
 

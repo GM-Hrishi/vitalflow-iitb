@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VitalFlow | Ward dashboard</title>
+    <meta name="description" content="VitalFlow ward dashboard: live IV flow, bottle level and heart rate for every bed, with alarms. A prototype, not a certified medical device." />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#0a6b63" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="VitalFlow" />
+    <meta property="og:title" content="VitalFlow | Ward dashboard" />
+    <meta property="og:description" content="Live IV flow, bottle level and heart rate for every bed, with alarms. A prototype, not a certified medical device." />
+    <meta name="twitter:card" content="summary" />
+    <script>
+      // Set the theme before first paint so there is no flash. Stored choice wins, else the OS setting.
+      (function () {
+        var t = 'light';
+        try {
+          var s = localStorage.getItem('vf-theme');
+          t = s === 'night' || s === 'light' ? s : (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'light');
+        } catch (e) {}
+        document.documentElement.setAttribute('data-theme', t);
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>VitalFlow needs JavaScript to show live beds.</noscript>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
