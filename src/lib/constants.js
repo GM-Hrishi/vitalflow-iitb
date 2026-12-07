@@ -41,16 +41,16 @@ export const PIN_MAP = {
 }
 
 /**
- * Load-cell calibration measured on the VitalFlow cell on 2026-10-08, from a
- * full and an empty 100 mL bottle (100.5 g of fluid). The firmware holds and
- * applies it; the dashboard only displays it.
+ * Load-cell calibration measured on the VitalFlow cell on 2026-12-07 with a known
+ * mass (iPhone 14 Pro, 206 g per Apple, in a bag zeroed first). The firmware holds
+ * and applies it; the dashboard only displays it.
  */
 export const HX711_CALIBRATION = {
   // Display copy of HX_COUNTS_PER_GRAM in firmware/vitalflow_v4/vitalflow_v4.ino, which
-  // applies it. 2026-10-08 two-point run; update both together.
-  countsPerGram: -255.85,
+  // applies it. 2026-12-07 phone run (-246.46 and -246.75, fit -246.60); update both together.
+  countsPerGram: -246.6,
   emptyBottleGrams: 16.0,
-  measuredOn: '2026-10-08',
+  measuredOn: '2026-12-07',
 }
 
 /** Standard gravity giving set: drops per mL, used to derive drops/min. */

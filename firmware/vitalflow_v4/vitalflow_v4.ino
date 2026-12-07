@@ -35,7 +35,7 @@
  * Rewritten from measured facts (docs/hardware/DRIPTRACE_FACTS.md, 2026-10-08):
  *
  *   LOAD CELL (HX711, Rob Tillaart library 0.6.5)
- *   - Calibrated on the real cell: -255.85 raw counts per gram (load makes the
+ *   - Calibrated on the real cell: -246.6 raw counts per gram (load makes the
  *     raw value MORE negative). The old 287836.24 factor was counts per KG with
  *     the wrong sign, which is why the dashboard saw ~0 / negative "grams".
  *   - Empty 100 mL bottle = 16.0 g, so fluid = gross - 16.0 g, 1.005 g/mL.
@@ -152,10 +152,12 @@ const uint32_t CONTROL_POLL_MS = 4000;  // GET control/<bed>
 
 // ================= Load cell (measured 2026-10-08) =================
 // Scale factor, the only copy in this sketch. Load makes raw MORE negative, so it is
-// negative on purpose. From the 2026-10-08 two-point run: (full - empty bottle) / 100.5 g
-// = -255.85. A second loading gave -226.25 and is not used. The dashboard shows this
-// value from HX711_CALIBRATION in src/lib/constants.js: update both together.
-const float HX_COUNTS_PER_GRAM = -255.85f;
+// negative on purpose. From the 2026-12-07 run with a known mass: an iPhone 14 Pro (206 g
+// per Apple) in a bag zeroed first gave -246.46 and -246.75, fit -246.60 (0.1 % apart).
+// This replaces -255.85 (2026-10-08), which assumed exactly 100.5 g of fluid in the 100 mL
+// bottle. The dashboard shows this value from HX711_CALIBRATION in src/lib/constants.js:
+// update both together.
+const float HX_COUNTS_PER_GRAM = -246.6f;
 // Two-point calibration, stored in NVS "dtcfg" (serial "cal empty" / "cal full"):
 // empty = empty bottle + empty tube (0 %), full = full bottle + tube (100 %).
 float calEmptyG = 16.0f;                     // default: empty 100 mL bottle, no tube
