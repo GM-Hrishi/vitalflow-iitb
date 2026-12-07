@@ -245,3 +245,9 @@ Commits on finale/web (no push, no deploy): 6e3326f shell, 934ed65 data layer, 8
 - Libraries used for that check: Adafruit GFX 2.0.0, Adafruit ST7735 1.12.0, Adafruit BusIO 1.17.4, RobTillaart HX711 0.6.6, SparkFun MAX3010x 1.1.2 (latest from GitHub; versions on Hrishi's PC may differ).
 - All 7 host test suites pass (309 checks). testAck and control/<bed>/test match the website (commit ec1e17c).
 - Not flashed; hardware checks still Hrishi's. Known: a test tapped under 30 s before a fast reboot can play once more after it (30 s rule). With no bottle hung the unit still pushes bottleEmpty=true and the bottle-empty alarm, so the website shows "Bottle empty" while the TFT shows HANG IV BOTTLE.
+
+## 2026-12-08 02:53 IST · UI chat · answered firmware questions
+- Answered the firmware chat's 8 questions (TFT menu Speaker test / LED test rows). The menu tests need no website change: the web only reads testAck for the n it sent (src/lib/control.js:290-292, src/lib/writes.js:63).
+- New website commit ea4783e: beds/<bed>/bottlePresent (CONTRACT.md:25, rule added). false -> "No bottle", line alarms hidden. Works with today's firmware (field absent = old behaviour).
+- Open (firmware): send bottlePresent in buildLiveJson; with no bottle send bottleEmpty false and raise no line alarm (rules.h:209-213 fires bottle-empty because percent is 0 when no bottle). Keep the TFT/LED/voice behaviour as is.
+- Open (docs, firmware chat): docs/BOARD_TEST.md:41 menu order (+ DOWN xN at :63, :106, :171, :204) when menu rows are added.
