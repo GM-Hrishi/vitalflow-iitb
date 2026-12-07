@@ -1,30 +1,17 @@
-# VitalFlow IITB
+A bedside add-on for ordinary gravity IV drips. A load cell weighs the bag, the unit works out the fluid left and the flow rate, and it alerts the nurse on its own screen and speaker before the bag runs dry. Every alarm is decided on the device, so it keeps working without Wi-Fi; the ward dashboard is optional.
 
-Bedside IV monitor (ESP32-S3: load cell, MAX30102, TFT, speaker) plus a ward dashboard, built for the IITB-Honeywell Sustainability Hackathon Grand Finale, 8-9 Dec 2026.
+> **Status: research prototype (TRL 4). Not a certified medical device. Do not use it on patients.**
 
-## Layout
-- `firmware/vitalflow_v4/` bedside unit firmware (TFT menu, NVS settings, offline log, local web page, alarm rules) and PC tests in `tests/`.
-- `firmware/tft_bringup/` display bring-up sketch. `docs/TFT_BRINGUP.md` is its checklist.
-- `firebase/` Realtime Database and Firestore rules.
-- `src/` the ward dashboard (React, Vite): `routes/` pages, `components/`, `styles/` (design tokens), `lib/` data layer and write rules. `tests/` its unit tests.
-- `docs/design/VitalFlow/` the design system; `docs/design/screens-built/` screenshots of the built site (360, 768, 1280 px, light and night, demo data).
-- `docs/CONTRACT.md` the device and web data contract. `docs/WEB_PLAN.md` the web build plan. `docs/WEB_TEST.md` the checklist to run against real data.
-- `docs/UI_DESIGN_BRIEF.md` the brief for designing the new website.
-- `tools/diag/` diagnostic sketch with no Firebase writes.
-- `AGENT_BOARD.md` handoff notes between agents. `PROGRESS.md` checkpoint for resuming an interrupted run.
+## Open design, certified product
+The firmware, dashboard, test data and documentation here are open under the Apache License 2.0, so anyone can check and build on our work. What hospitals will buy is the certified, serviced unit: licensed manufacture, a quality system, safety testing and support. Please don't use the name "VitalFlow" for your own builds.
 
-## Web dashboard
-```
-npm ci
-npm run dev      # local dev server; without .env.local it shows demo data, marked by a badge
-npm test         # unit tests (node built-in runner)
-npm run build    # production build into dist/
-node tools/contrast/check-contrast.mjs   # text contrast of the design tokens, both themes
-```
-The web only writes `control/<bed>/...`; `beds/` belongs to the unit. Routes: `/` ward, `/bed/:id`, `/events`, `/settings`. Firebase Hosting is configured in `firebase.json` but nothing is deployed from this repo by the build agent.
+## Prototype hardware
+ESP32-S3-WROOM-1 N16R8 board, HX711 with a 10 kg load cell, 1.8" ST7735S screen, MAX98357A amp and speaker, 3 buttons. MAX30102 heart rate and SpO2 is an add-on and not validated. Every module plugs into female headers, so parts swap without soldering. Pins are defined in `firmware/vitalflow_v4/vitalflow_v4.ino`.
 
-## Secrets
-Copy `firmware/vitalflow_v4/secrets.example.h` to `secrets.h` and `.env.example` to `.env.local`. Both are git-ignored. Never commit filled-in copies.
+## Measured so far
+- Load cell: -246.6 counts/g from a 206 g reference mass (7 Dec 2026), repeatable within 0.1 %; noise about 0.2 g (standard deviation) with a 100 mL bottle. Details in `docs/hardware/DRIPTRACE_FACTS.md`.
+- Alarm, flow and sync logic: PC unit tests in `firmware/vitalflow_v4/tests/`.
 
-## Not copied from the old repo
-Old website components, pages and styles, the Android apps, the nurse web app, ML training tools and the earlier firmware v3.
+## Team and credits
+Hrishi, Lingaeshvar and Akash, R.M.K. Engineering College, Chennai. Built for the IITB-Honeywell Sustainability Hackathon 2026 Grand Finale (idea SHI2026-0056).
+Open-source libraries: Adafruit GFX and ST7735, Rob Tillaart HX711, SparkFun MAX3010x. AI tools used: Claude and Gemini CLI.
