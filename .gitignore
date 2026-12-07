@@ -79,3 +79,4 @@ docs/design/finale-screens.html
 # Placeholder TTS voice clips (Lessac voice, non-commercial licence). Rebuild from own recordings.
 firmware/voice_alerts_test/voice_src/
 firmware/voice_alerts_test/voice_clips.h
+firmware/vitalflow_v4/voice_clips.h

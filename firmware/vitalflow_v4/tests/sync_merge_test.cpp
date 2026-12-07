@@ -196,6 +196,59 @@ int main() {
     check("web Start after a reboot clears Press Start", j.state == INF_RUNNING && !j.needsStart);
   }
 
+  // ---- hardware test request (control/<bed>/test)
+  {
+    ControlSnapshot c;
+    parse("{\"test\":{\"id\":\"bag_empty\",\"kind\":\"say\",\"n\":1734512345,\"updatedAt\":1796000000000,\"updatedBy\":\"web\"}}", c);
+    check("valid say parses", c.test.present && c.test.valid && std::strcmp(c.test.kind, "say") == 0 &&
+                                  std::strcmp(c.test.id, "bag_empty") == 0 && c.test.n == 1734512345u && c.test.updatedAt == T);
+    check("  ... its id maps to SayId 1", testIdIndex(TEST_SAY_IDS, TEST_SAY_COUNT, c.test.id) == 1);
+    parse("{\"test\":{\"id\":\"purple\",\"kind\":\"led\",\"n\":7,\"updatedAt\":1796000000000,\"updatedBy\":\"web\"}}", c);
+    check("valid led parses", c.test.valid && std::strcmp(c.test.kind, "led") == 0 && testIdIndex(TEST_LED_IDS, TEST_LED_COUNT, c.test.id) == 2);
+    parse("{\"test\":{\"id\":\"unresponsive\",\"kind\":\"say\",\"n\":2147483647,\"updatedAt\":1796000000000}}", c);
+    check("n = 2147483647 and the last phrase are accepted", c.test.valid && c.test.n == 2147483647u &&
+                                                           testIdIndex(TEST_SAY_IDS, TEST_SAY_COUNT, c.test.id) == 10);
+    parse("{\"test\":{\"id\":\"red\",\"kind\":\"beep\",\"n\":5,\"updatedAt\":1796000000000}}", c);
+    check("unknown kind is invalid but present", c.test.present && !c.test.valid);
+    parse("{\"test\":{\"id\":\"red\",\"kind\":\"say\",\"n\":5,\"updatedAt\":1796000000000}}", c);
+    check("led id on a say kind is invalid", c.test.present && !c.test.valid);
+    parse("{\"test\":{\"id\":\"hr_low\",\"kind\":\"led\",\"n\":5,\"updatedAt\":1796000000000}}", c);
+    check("say id on a led kind is invalid", !c.test.valid);
+    parse("{\"test\":{\"id\":\"nope\",\"kind\":\"say\",\"n\":5,\"updatedAt\":1796000000000}}", c);
+    check("unknown id is invalid", c.test.present && !c.test.valid);
+    parse("{\"test\":{\"id\":\"a_very_long_phrase_id_here\",\"kind\":\"say\",\"n\":5,\"updatedAt\":1796000000000}}", c);
+    check("too long an id is invalid, not a crash", c.test.present && !c.test.valid);
+    parse("{\"test\":{\"id\":\"red\",\"kind\":\"led\",\"updatedAt\":1796000000000}}", c);
+    check("missing n is invalid", c.test.present && !c.test.valid);
+    parse("{\"test\":{\"id\":\"red\",\"kind\":\"led\",\"n\":0,\"updatedAt\":1796000000000}}", c);
+    check("n = 0 is invalid", !c.test.valid);
+    parse("{\"test\":{\"id\":\"red\",\"kind\":\"led\",\"n\":2147483648,\"updatedAt\":1796000000000}}", c);
+    check("n = 2147483648 is invalid", !c.test.valid);
+    parse("{\"test\":{\"id\":\"red\",\"kind\":\"led\",\"n\":1.5,\"updatedAt\":1796000000000}}", c);
+    check("a fractional n is invalid", !c.test.valid);
+    parse("{\"test\":{\"id\":\"red\",\"kind\":\"led\",\"n\":5}}", c);
+    check("missing updatedAt is invalid (it cannot be checked for age)", c.test.present && !c.test.valid);
+    parse("{\"cfg\":{\"devPct\":20,\"lowPct\":15,\"rxMlHr\":120,\"updatedAt\":1796000000500,\"volumeMl\":500}}", c);
+    check("test absent: not present, not an error", !c.test.present && !c.test.valid && c.cfg.valid);
+    parse("{\"test\":null}", c);
+    check("test null: not present", !c.test.present);
+    parse("{\"test\":{\"id\":\"green\",\"kind\":\"led\",\"n\":9,\"updatedAt\":1796000000000},"
+          "\"vitalsOn\":{\"updatedAt\":1796000000900,\"v\":true}}", c);
+    check("test next to other sub-objects", c.test.valid && c.vitalsOn.valid && c.vitalsOn.v);
+  }
+  {
+    const uint64_t NOW = T + 100000;
+    check("fresh request runs", testShouldRun(5, 4, NOW - 4000, NOW, true));
+    check("exactly 30 s old runs", testShouldRun(5, 4, NOW - 30000, NOW, true));
+    check("same n twice does not run", !testShouldRun(5, 5, NOW - 1000, NOW, true));
+    check("31 s old is stale", !testShouldRun(5, 4, NOW - 31000, NOW, true));
+    check("30 s in the future runs", testShouldRun(5, 4, NOW + 30000, NOW, true));
+    check("31 s in the future is stale", !testShouldRun(5, 4, NOW + 31000, NOW, true));
+    check("clock not synced: never runs", !testShouldRun(5, 4, NOW - 1000, NOW, false));
+    check("no epoch yet: never runs", !testShouldRun(5, 4, NOW - 1000, 0, true));
+    check("first request after boot (lastN 0) runs", testShouldRun(1, 0, NOW, NOW, true));
+  }
+
   std::printf("\n%d passed, %d failed: %s\n", passes, failures, failures ? "FAIL" : "PASS");
   return failures ? 1 : 0;
 }

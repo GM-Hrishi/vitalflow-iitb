@@ -166,11 +166,45 @@ struct RemoteFlag {  // vitalsOn {v}, bpOn {v}
   uint64_t updatedAt = 0;
 };
 
+// One-shot hardware test from the website (control/<bed>/test, see docs/CONTRACT.md).
+struct RemoteTest {
+  bool present = false, valid = false;
+  char kind[4] = "";   // "say" | "led"
+  char id[16] = "";    // phrase id or colour name
+  uint32_t n = 0;      // new for every tap: 1..2147483647
+  uint64_t updatedAt = 0;
+};
+
 struct ControlSnapshot {
   RemoteInfusion inf;
   RemoteCfg cfg;
   RemoteFlag vitalsOn;
+  RemoteTest test;
 };
+
+// Same order as enum SayId in the sketch and PHRASES in voice_alerts_test/make_voice_clips.py.
+static const char *const TEST_SAY_IDS[] = {"fluid_low", "bag_empty", "flow_fast", "flow_slow", "flow_stopped", "bag_disturbed",
+                                           "hr_low",    "hr_high",   "spo2_low",  "irregular", "unresponsive"};
+const uint8_t TEST_SAY_COUNT = 11;
+static const char *const TEST_LED_IDS[] = {"red", "orange", "purple", "white", "blue", "green"};
+const uint8_t TEST_LED_COUNT = 6;
+const uint64_t TEST_MAX_AGE_MS = 30000;
+
+// Index of `id` in a list, -1 if it is not there.
+inline int testIdIndex(const char *const *list, uint8_t count, const char *id) {
+  for (uint8_t i = 0; i < count; i++)
+    if (strcmp(list[i], id) == 0) return i;
+  return -1;
+}
+
+// Run a test request only if the clock is synced, `n` is new, and the request is at most 30 s
+// old (or at most 30 s in the future) by the unit's clock. The caller sets lastN = n whether it
+// runs or is skipped, so a request is looked at once.
+inline bool testShouldRun(uint32_t n, uint32_t lastN, uint64_t updatedAt, uint64_t epochNow, bool clockSynced) {
+  if (!clockSynced || epochNow == 0 || n == lastN) return false;
+  if (updatedAt > epochNow) return updatedAt - epochNow <= TEST_MAX_AGE_MS;
+  return epochNow - updatedAt <= TEST_MAX_AGE_MS;
+}
 
 inline bool infStateFromName(const char *s, InfState &out) {
   static const char *const NAMES[] = {"idle", "running", "paused", "done"};
@@ -235,6 +269,17 @@ inline bool parseControl(const char *json, size_t len, ControlSnapshot &out) {
   if (jsonSubObject(p, end, "vitalsOn", ob, oe)) {
     out.vitalsOn.present = true;
     out.vitalsOn.valid = jsonBool(ob, oe, "v", out.vitalsOn.v) && parseUpdatedAt(ob, oe, out.vitalsOn.updatedAt);
+  }
+  if (jsonSubObject(p, end, "test", ob, oe)) {
+    RemoteTest &r = out.test;
+    r.present = true;
+    double n;
+    bool kindOk = jsonString(ob, oe, "kind", r.kind, sizeof(r.kind)) && jsonString(ob, oe, "id", r.id, sizeof(r.id));
+    bool idOk = kindOk && (strcmp(r.kind, "say") == 0   ? testIdIndex(TEST_SAY_IDS, TEST_SAY_COUNT, r.id) >= 0
+                           : strcmp(r.kind, "led") == 0 ? testIdIndex(TEST_LED_IDS, TEST_LED_COUNT, r.id) >= 0
+                                                        : false);
+    r.valid = idOk && jsonInt(ob, oe, "n", 1, 2147483647.0, n) && parseUpdatedAt(ob, oe, r.updatedAt);
+    if (r.valid) r.n = (uint32_t)n;
   }
   return true;
 }

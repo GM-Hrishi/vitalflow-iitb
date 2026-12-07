@@ -210,3 +210,38 @@ Commits on finale/web (no push, no deploy): 6e3326f shell, 934ed65 data layer, 8
 - Replaces -255.85 (2026-10-08), which assumed 100.5 g of fluid in the 100 mL bottle; the real fill is larger. A bottle-based factor of -281 from the same evening was wrong for the same reason and is NOT used.
 - Not compiled with the ESP32 core, not flashed. Stored calEmptyG / calFullG in NVS were captured in grams under the old factor: re-run serial "cal empty" and "cal full" after flashing. calEmptyG/calFullG defaults (16.0 / 116.5) and emptyBottleGrams 16.0 are NOT changed (new measurement: empty 100 mL bottle about 13.2 g).
 - Heavy-load linearity check (500 mL DNS + phone, 219.2 g) was inconclusive: points -244.2/-236.9/-234.8, readings still creeping several grams, noise sd 0.7-0.8 g with the 500 mL bottle against 0.2 g with the phone. Pre-hang the demo bottle 20-30 min before presenting.
+
+## 2026-12-08 01:30 · Claude (chat)
+- vitalflow_v4.ino: spoken alerts wired in. All 11 phrases of voice_alerts_test play from a small speaker task (queue of 4), so the main loop never waits on the speaker. Optional: if voice_clips.h is not in firmware/vitalflow_v4/ the unit keeps its old beeps. voice_clips.h is generated (make_voice_clips.py), git-ignored, copy it next to the sketch.
+- Phrase map: bag empty (repeats every 20 s), heart rate low (every 5 s), heart rate high, oxygen low, patient not responding (every 5 s), irregular heartbeat, flow fast / slow (held 10 s, once per episode), flow stopped and fluid low (new, once per episode, these never beeped), plus the logged flow events (fast, slow, stalled, jump = "Check the bag"). Serial "mute on" also silences voice. Serial prints [VOX] <phrase> on each one.
+- Not compiled with the ESP32 core and not flashed. The new code was only syntax-checked on a PC against stub headers (voice on and voice off); 6 host test suites still pass. Voice is a placeholder TTS voice (non-commercial licence), to be replaced by own recordings.
+- Added one more saved Wi-Fi network in the git-ignored secrets.h (3 saved of 6 allowed). No credentials in any tracked file.
+
+## 2026-12-08 02:10 · Claude (chat)
+- vitalflow_v4.ino: speaker test mode. Serial "spk" (about 30 s: 1 kHz full and quarter level, 300-3000 Hz sweep, empty-bottle and vitals beeps, then all 11 phrases) and "spk long" (60 s of 2 s on / 1 s off). Holding SELECT while powering on repeats the test on the screen until reset. Ignores the saved mute setting but prints it. Alerts are dropped while a test runs.
+- Refactor: playTone is now toneRaw (any level, no mute check) plus a thin playTone; the phrase player moved out of the speaker task into playClip. Voice task stack 4096 -> 6144.
+- Checked on a PC with stub headers only (step order, durations, peak levels, voice on and off); host tests pass. Not compiled with the ESP32 core, not flashed. Cause of the intermittent sound is NOT known; the test is meant to tell wiring/power from software.
+- Repo note: other agents have staged web files (src/, docs/CONTRACT.md, firebase rules); none of those were touched here.
+
+## 2026-12-08 01:53 IST · Claude (chat) · web: bottle card + patient IDs
+- Done: commit 1d16d4a on main. The manual infusion controls are gone from the website. The new "This bottle" card (src/components/BottlePanel.jsx, src/lib/bottle.js) is worked out from fluidMl/capacityMl/flow/history. Ward column "Ends ~HH:MM". Patient IDs at patients/<bed> (src/lib/patients.js, patientClient.js, PatientPanel.jsx); rules block "patients" added; CONTRACT.md updated. 87/87 tests pass, build OK, demo checked at 360/768/1280.
+- vitalflow-iitb-web (finale/web) fast-forwarded to the same commit.
+- Open: patient IDs only save after `firebase deploy --only database,hosting` (rules). control/<bed>/infusion and the device side are untouched.
+
+## 2026-12-08 02:30 · Claude (chat)
+- vitalflow_v4.ino: status LED on the board's RGB LED (WS2812, GPIO48, via the core's neopixelWrite, no library). It follows the on-screen banner: red blinking = critical, orange = caution, purple = unusual flow event, white = taring or no bottle, blue = no Wi-Fi, green = STATUS OK. Brightness LED_LEVEL 64 of 255.
+- GPIO48 is the LED on ESP32-S3-DevKitC-1 v1.0; v1.1 wires it to GPIO38, which is the I2C SDA here. The code never drives GPIO38, so on such a board the LED stays dark. Pin map: GPIO48 is now used (was free).
+- Test: serial "led" (9 steps, about 17 s: pure red, green, blue to check colour order, then each status). Holding SELECT at power-on now runs the LED test and then the speaker test, repeating until reset.
+- Checked on a PC with stub headers only (all 17 banner texts map correctly, blink rate, one write per colour change); host tests pass. Not compiled with the ESP32 core, not flashed.
+
+## 2026-12-08 02:45 · firmware chat · bottle removal + website speaker/LED test
+- Bottle removal (vitalflow_v4.ino + new bottle_state.h, tests/bottle_state_test.cpp): lifting the bottle off left the tube on the hook, which weighs about an empty bottle, so the unit showed "Bag empty" (red LED) for a moment before "HANG IV BOTTLE". A BottleTracker now treats a sudden drop of 20 g or more (held 1.5 s, landing in the empty band) as "bottle removed", never as empty. A real drain (0.3 g/s at most) cannot trigger it. Re-hang is seen as a rise of 10 g over the settled level for 2 s, after a 4 s settle. Serial logs: [BOTTLE] removed / sudden drop / hung again. 19 PC checks.
+- Website test (CONTRACT.md "Hardware test"): sync_merge.h parses control/<bed>/test and has testShouldRun() (synced clock, new n, at most 30 s old); serviceSync() plays the phrase once even when muted (queued as id|0x80) or holds the colour 5 s (ledTestUntil); buildLiveJson() adds testAck {n, r}. Stale and invalid requests are not acknowledged. sync_merge_test now 64 checks, all 7 host suites pass.
+- NOT compiled with the ESP32 core (no arduino-cli in this VM), NOT flashed. New code was only compiled on a PC against stub headers. Hardware checks (phrase heard, muted, LED purple 5 s, no replay after a reboot) are still to be done by Hrishi on the unit. Whether the RGB LED lights at all on this board is not known yet.
+- Open: speaker intermittent cause still unknown; calibrate (cal empty / cal full) after flashing.
+
+## 2026-12-08 02:48 IST · Claude (chat, web) · firmware compile check
+- Compiled firmware/vitalflow_v4 with the real ESP32 core 3.3.12 (arduino-cli 1.5.1, FQBN from CLAUDE.md) in a Linux scratch copy: exit 0, 1,564,463 bytes (49%) flash, 59,652 bytes (18%) RAM. Also builds without voice_clips.h (38% flash). Warnings: deprecations only (legacy I2S driver, neopixelWrite -> rgbLedWrite, volatile ++ at .ino:1088), plus I2C_BUFFER_LENGTH redefined from the SparkFun MAX3010x library.
+- Libraries used for that check: Adafruit GFX 2.0.0, Adafruit ST7735 1.12.0, Adafruit BusIO 1.17.4, RobTillaart HX711 0.6.6, SparkFun MAX3010x 1.1.2 (latest from GitHub; versions on Hrishi's PC may differ).
+- All 7 host test suites pass (309 checks). testAck and control/<bed>/test match the website (commit ec1e17c).
+- Not flashed; hardware checks still Hrishi's. Known: a test tapped under 30 s before a fast reboot can play once more after it (30 s rule). With no bottle hung the unit still pushes bottleEmpty=true and the bottle-empty alarm, so the website shows "Bottle empty" while the TFT shows HANG IV BOTTLE.
