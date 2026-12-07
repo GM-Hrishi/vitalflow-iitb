@@ -11,8 +11,8 @@ Sketch: `firmware/tft_bringup/tft_bringup.ino`. It needs only the display wired.
 | VCC | 3V3 |
 | GND | GND |
 | LED / BL | 3V3 |
-| RST | GPIO6 |
-| DC (A0) | GPIO7 |
+| RST | GPIO5 |
+| DC (A0) | GPIO6 |
 | CS | GPIO10 |
 | MOSI (SDA) | GPIO11 |
 | SCLK (SCK) | GPIO12 |
@@ -30,12 +30,12 @@ Some modules print `SDA` and `SCL` on the SPI pins. These are still MOSI and SCL
 ## Pin conflicts on the N16R8
 
 - [ ] **GPIO35, GPIO36 and GPIO37 are reserved for octal PSRAM on the N16R8 and must not be used.** None of the display pins use them. Check that no jumper landed on them.
-- [ ] GPIO6, 7, 10, 11 and 12 are not wired to anything else (HX711 is 40/41, MAX30102 is 38/39, MAX98357A is 20/21/47, buttons are 4/42/2).
+- [ ] GPIO5, 6, 10, 11 and 12 are not wired to anything else (HX711 is 40/41, MAX30102 is 38/39, MAX98357A is 20/21/47, buttons are 4/42/2).
 
 ## SPI bus
 
 - [ ] Run the sketch before the main firmware, so no other library has claimed the SPI bus. The sketch is the only SPI user.
-- [ ] If the sketch works and the main firmware does not, look for another `SPI.begin()` with different pins, or other code driving GPIO6, 7, 10, 11 or 12.
+- [ ] If the sketch works and the main firmware does not, look for another `SPI.begin()` with different pins, or other code driving GPIO5, 6, 10, 11 or 12.
 
 ## Run the sketch
 

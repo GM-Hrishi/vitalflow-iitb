@@ -191,3 +191,22 @@ Commits on finale/web (no push, no deploy): 6e3326f shell, 934ed65 data layer, 8
   2. package.json `dev:app` and `build:app` still point at a missing `vite.mobile.config.js`; unused packages remain (Geist, Inter, number-flow, motion, Tailwind, recharts). `npm audit` reports vulnerabilities. Legacy unused files: store.js, severity.js, mockBeds.js, alertLog.js, flowExceptions.js, validateBed.js.
   3. Demo mode: the demo bed-05 shows a running infusion with an empty bottle; made-up data, not a claim about the unit.
 - Firmware agent: nothing needed. Contract note: `bpCal.at` is sent as the server timestamp; web sends `paused` when saving numbers on a `done` course; applied detection for cfg and switches is by value.
+## 2026-12-07 18:40 · Claude (chat)
+- Added firmware/voice_alerts_test/: speaker-only sketch that says 11 spoken alerts (fluid low, bag empty, flow fast/slow/stopped, check the bag, HR low/high, oxygen low, irregular heartbeat, patient not responding) from voice_clips.h (generated, 16 kHz mono, about 331 KB of flash).
+- Voice is a placeholder from the open-source Piper voice en-us-lessac-low; replace files in voice_src/ with own recordings and run make_voice_clips.py.
+- Not built with the ESP32 core or flashed; only syntax-checked against stub headers. vitalflow_v4 NOT changed yet; wire-in waits for the on-board listening test.
+
+## 2026-12-07 19:10 · Claude (chat)
+- Added firmware/hx711_calibration/hx711_calibration.ino: standalone, library-free HX711 calibration (DT 40, SCK 41). Serial commands z (zero), m <g> (known total mass), a / d <g> (base load plus known change), f (least-squares fit through zero, prints the HX_COUNTS_PER_GRAM line), w (live weight), c, h.
+- Not built with the ESP32 core or run on the board; only syntax-checked against stub headers. vitalflow_v4.ino and the dashboard constants NOT changed; the new factor goes in only after the user confirms the result.
+- Load cell wiring per docs/hardware/DRIPTRACE_FACTS.md: Red E+, Black E-, White A+, Green A-. A positive factor means swap white and green.
+
+## 2026-12-07 19:25 · Claude (chat)
+- hx711_calibration.ino: made fan-tolerant. Capture is now 5 s settle plus 100 readings with a trimmed mean (lowest and highest 20 percent dropped), warns when sd is over 1.5 g. New command s: 30 s survey reporting sd and peak-to-peak in grams under the fan.
+- Syntax-checked only; not run on the board. vitalflow_v4.ino unchanged; venue thresholds to be set from the s survey numbers.
+
+## 2026-12-07 20:40 · Claude (chat)
+- Applied the new load-cell factor: HX_COUNTS_PER_GRAM = -246.6f in firmware/vitalflow_v4/vitalflow_v4.ino (line 158 plus the header and line 154-158 comments), countsPerGram -246.6 and measuredOn 2026-12-07 in src/lib/constants.js, and the HX711 line in CLAUDE.md. Source: iPhone 14 Pro 206 g (Apple spec) in a bag zeroed first, two captures -246.46 and -246.75 (0.1 % apart), fit -246.60, 2026-12-07, fan off.
+- Replaces -255.85 (2026-10-08), which assumed 100.5 g of fluid in the 100 mL bottle; the real fill is larger. A bottle-based factor of -281 from the same evening was wrong for the same reason and is NOT used.
+- Not compiled with the ESP32 core, not flashed. Stored calEmptyG / calFullG in NVS were captured in grams under the old factor: re-run serial "cal empty" and "cal full" after flashing. calEmptyG/calFullG defaults (16.0 / 116.5) and emptyBottleGrams 16.0 are NOT changed (new measurement: empty 100 mL bottle about 13.2 g).
+- Heavy-load linearity check (500 mL DNS + phone, 219.2 g) was inconclusive: points -244.2/-236.9/-234.8, readings still creeping several grams, noise sd 0.7-0.8 g with the 500 mL bottle against 0.2 g with the phone. Pre-hang the demo bottle 20-30 min before presenting.

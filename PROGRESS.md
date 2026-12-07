@@ -28,3 +28,12 @@ Resume from the last line marked DONE. Update after each completed step.
 - DONE Phase 5 events log 2026-12-03 (npm test 74 pass; demo events render in table and cards, approximate time ~ shown, filter-empty state seen). Commit 84a007e.
 - DONE Phase 6 docs and handoff 2026-12-03 (screenshots 42 files in docs/design/screens-built, keyboard/touch/semantics script, docs/WEB_TEST.md, README). Commit hash: git log (message "docs: web test checklist and handoff").
 - NEXT: nothing queued. Owner: create the Firebase project, then run docs/WEB_TEST.md.
+## Hardware bring-up (branch finale/firmware)
+- DONE 2026-12-05 pins matched to the built stripboard (TFT RST 5 / DC 6, buttons UP 4 / DOWN 42 / SELECT 2), commit 867674e. Hardware test sketches: all_hw_test, button_tft_test, hw_menu_test, commits 0a0ffb2 and adda0f6.
+- DONE 2026-12-07 second saved Wi-Fi network (iPhone hotspot) in the git-ignored secrets.h. Not committed: credentials stay out of the repo.
+- DONE 2026-12-07 speaker_test (I2S, MAX98357A on 20/21/47): works on the board per the owner.
+- DONE 2026-12-07 voice_alerts_test: 11 spoken alerts, placeholder Piper voice (en-us-lessac-low), syntax-checked only. NOT yet approved after listening on the board; vitalflow_v4 does NOT use it yet.
+- DONE 2026-12-07 hx711_calibration sketch, run on the board with the load cell attached (white = A+, green = A-): known-mass factor -246.6 counts/g (iPhone 14 Pro 206 g in a bag, 0.1 % between captures). Applied to vitalflow_v4.ino line 158 and src/lib/constants.js. Details in docs/hardware/DRIPTRACE_FACTS.md section 7.
+- NEXT flash vitalflow_v4 with the new factor (not compiled with the ESP32 core or flashed since the change), then serial `cal empty` / `cal full` with the demo bottle: the stored NVS values date from the old factor.
+- NEXT pre-hang the demo bottle 20-30 min before presenting (readings creep several grams after a load goes on). Check flow_estimate.h against the 500 mL bottle's noise (sd 0.7-0.8 g, 3-4 g peak-to-peak with the phone beside it).
+- NEXT only if approved after listening: wire the spoken alerts into vitalflow_v4 (about 331 KB flash; playback blocks the loop for up to about 1.4 s).
