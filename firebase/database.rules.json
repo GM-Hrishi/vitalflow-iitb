@@ -162,6 +162,18 @@
         "wifiSsid": {
           ".validate": "newData.isString() && newData.val().length <= 32"
         },
+        "testAck": {
+          ".validate": "newData.hasChildren(['n', 'r'])",
+          "n": {
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 2147483647"
+          },
+          "r": {
+            ".validate": "newData.val() === 'done' || newData.val() === 'no-voice' || newData.val() === 'busy'"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
         "rssi": {
           ".validate": "newData.isNumber() && newData.val() >= -127 && newData.val() <= 0"
         },
@@ -244,6 +256,27 @@
           ".validate": "newData.hasChildren(['v', 'updatedAt', 'updatedBy'])",
           "v": {
             ".validate": "newData.isBoolean()"
+          },
+          "updatedAt": {
+            ".validate": "newData.isNumber() && newData.val() <= now"
+          },
+          "updatedBy": {
+            ".validate": "newData.val() === 'web'"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "test": {
+          ".validate": "newData.hasChildren(['kind', 'id', 'n', 'updatedAt', 'updatedBy'])",
+          "kind": {
+            ".validate": "newData.val() === 'say' || newData.val() === 'led'"
+          },
+          "id": {
+            ".validate": "newData.isString() && ((newData.parent().child('kind').val() === 'say' && newData.val().matches(/^(fluid_low|bag_empty|flow_fast|flow_slow|flow_stopped|bag_disturbed|hr_low|hr_high|spo2_low|irregular|unresponsive)$/)) || (newData.parent().child('kind').val() === 'led' && newData.val().matches(/^(red|orange|purple|white|blue|green)$/)))"
+          },
+          "n": {
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 2147483647 && newData.val() % 1 === 0"
           },
           "updatedAt": {
             ".validate": "newData.isNumber() && newData.val() <= now"

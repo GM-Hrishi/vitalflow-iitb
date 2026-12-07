@@ -199,6 +199,10 @@ select.vf-input{appearance:none;background:transparent;padding-right:var(--space
 .vf-bed-name{font-family:var(--font-display);font-size:20px;line-height:24px;font-weight:600;font-variation-settings:"SOFT" 0,"WONK" 0}
 .vf-bed-pid{font-size:12px;line-height:16px;color:var(--ink-muted)}
 .vf-patient{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);font-size:15px}
+.vf-test-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:var(--space-2)}
+.vf-test-btn{justify-content:flex-start;text-align:left;white-space:normal;padding:var(--space-2) var(--space-3)}
+.vf-test-text{display:flex;flex-direction:column}
+.vf-swatch{flex:none;width:16px;height:16px;border-radius:50%;border:1px solid var(--line-strong)}
 .vf-bed-why{grid-column:1/-1;font-size:14px;line-height:20px;font-weight:600}
 .vf-bed[data-prio="high"] .vf-bed-why{color:var(--critical)}
 .vf-bed[data-prio="medium"] .vf-bed-why{color:var(--caution)}

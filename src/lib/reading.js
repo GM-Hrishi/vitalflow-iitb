@@ -96,6 +96,8 @@ export function normalizeReading(raw, id, now = Date.now()) {
     bpEst: bpOn ? normalizeBpEst(raw.bpEst) : undefined,
     wifiSsid: typeof raw.wifiSsid === 'string' ? sanitizeText(raw.wifiSsid, 32) || undefined : undefined,
     rssi: int(raw.rssi, -127, 0),
+    // Hardware test from Settings: which request the unit last acted on, and how.
+    testAck: normalizeTestAck(raw.testAck),
     // Range-checked time, used for the trend chart's x axis.
     lastUpdated,
     // The raw value, whatever it is. Offline detection watches it change and never
@@ -243,4 +245,14 @@ export function normalizeHistorySample(raw, now = Date.now()) {
     spo2: num(raw.spo2, 50, 100),
     approxTime: raw.approxTime === true,
   }
+}
+
+const TEST_RESULTS = ['done', 'no-voice', 'busy']
+
+/** beds/<bed>/testAck = { n, r }: request number and 'done' | 'no-voice' | 'busy'. */
+function normalizeTestAck(raw) {
+  if (!raw || typeof raw !== 'object') return undefined
+  const n = raw.n
+  if (!Number.isInteger(n) || n < 1 || n > 2_147_483_647) return undefined
+  return { n, r: TEST_RESULTS.includes(raw.r) ? raw.r : 'done' }
 }

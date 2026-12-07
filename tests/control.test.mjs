@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
-  CONFIRM_TIMEOUT_MS, CONTROL_KEYS, LIMITS, buildBpCal, buildCfg, buildInfusion, buildSwitch, evaluateWrite,
-  infusionAction, makeWriter, parseWhole, validateBpCalDraft, validateCfgDraft, validateInfusionDraft, validatePayload,
+  CONFIRM_TIMEOUT_MS, CONTROL_KEYS, LIMITS, TEST_COLORS, TEST_PHRASES, buildBpCal, buildCfg, buildInfusion, buildSwitch, buildTest, evaluateWrite,
+  infusionAction, makeWriter, newTestNonce, parseWhole, validateBpCalDraft, validateCfgDraft, validateInfusionDraft, validatePayload,
 } from '../src/lib/control.js'
 import { createMockControl } from '../src/lib/mockControl.js'
 import { createWriteStore, isPending } from '../src/lib/writes.js'
@@ -110,7 +110,7 @@ function recorder() {
   return { calls, writer, tick: (ms) => (t += ms) }
 }
 
-test('the writer writes only control/<bed>/<one of five keys>, whole objects, never under beds/', async () => {
+test('the writer writes only control/<bed>/<one of six keys>, whole objects, never under beds/', async () => {
   const { calls, writer, tick } = recorder()
   const good = {
     infusion: buildInfusion({ state: 'paused', doseVolumeMl: 100, dosesTotal: 4, dosesDone: 0 }, 0, TS),
@@ -118,6 +118,7 @@ test('the writer writes only control/<bed>/<one of five keys>, whole objects, ne
     vitalsOn: buildSwitch(false, TS),
     bpOn: buildSwitch(true, TS),
     bpCal: buildBpCal({ sys: 120, dia: 80 }, TS),
+    test: buildTest({ kind: 'say', id: 'bag_empty', n: 3 }, TS),
   }
   for (const key of CONTROL_KEYS) {
     assert.deepEqual(await writer.write('bed-01', key, good[key]), { ok: true })
@@ -225,4 +226,48 @@ test('demo stand-in unit applies a write to the demo bed, and nothing else chang
   assert.equal(out['bed-01'].infusion.updatedBy, 'web')
   assert.equal(out['bed-01'].infusion.rev, 4)
   assert.deepEqual(out['bed-02'], raw['bed-02'])
+})
+
+// --- hardware test (Settings) --------------------------------------------------------
+
+test('test: 11 phrases and 6 colours, ids unique', () => {
+  assert.equal(TEST_PHRASES.length, 11)
+  assert.equal(TEST_COLORS.length, 6)
+  assert.equal(new Set(TEST_PHRASES.map((p) => p.id)).size, 11)
+})
+
+test('test payload: valid say and led pass, wrong ids and numbers fail', () => {
+  const ok = (kind, id, n = 5) => validatePayload('test', buildTest({ kind, id, n }, TS)).ok
+  assert.equal(ok('say', 'bag_empty'), true)
+  assert.equal(ok('led', 'purple'), true)
+  assert.equal(ok('say', 'red'), false)
+  assert.equal(ok('led', 'bag_empty'), false)
+  assert.equal(ok('beep', 'red'), false)
+  assert.equal(ok('say', 'bag_empty', 0), false)
+  assert.equal(ok('say', 'bag_empty', 2_147_483_648), false)
+  assert.equal(ok('say', 'bag_empty', 1.5), false)
+  assert.equal(validatePayload('test', { ...buildTest({ kind: 'say', id: 'bag_empty', n: 5 }, TS), extra: 1 }).ok, false)
+})
+
+test('test nonce is a whole number in range', () => {
+  assert.equal(newTestNonce(() => 0), 1)
+  const top = newTestNonce(() => 0.9999999999)
+  assert.ok(Number.isInteger(top) && top <= 2_147_483_647)
+})
+
+test('test confirm: matching ack applies, other results pass through, old ack waits', () => {
+  const entry = { key: 'test', expected: { kind: 'say', id: 'bag_empty', n: 42 }, sentAt: 0 }
+  assert.equal(evaluateWrite(entry, { testAck: { n: 42, r: 'done' } }, 1000, false), 'applied')
+  assert.equal(evaluateWrite(entry, { testAck: { n: 42, r: 'no-voice' } }, 1000, false), 'no-voice')
+  assert.equal(evaluateWrite(entry, { testAck: { n: 42, r: 'busy' } }, 1000, false), 'busy')
+  assert.equal(evaluateWrite(entry, { testAck: { n: 7, r: 'done' } }, 1000, false), 'waiting')
+  assert.equal(evaluateWrite(entry, {}, CONFIRM_TIMEOUT_MS, false), 'timeout')
+})
+
+test('writer accepts test under control/', async () => {
+  const calls = []
+  const w = makeWriter({ set: async (path, v) => calls.push([path, v]), now: () => 10_000 })
+  const r = await w.write('bed-01', 'test', buildTest({ kind: 'led', id: 'green', n: 9 }, TS))
+  assert.equal(r.ok, true)
+  assert.equal(calls[0][0], 'control/bed-01/test')
 })

@@ -3,9 +3,9 @@
  * A small store outside React so the status survives navigating between pages.
  * The writer and clock are injected, so tests run without Firebase.
  */
-import { buildBpCal, buildCfg, buildInfusion, buildSwitch, evaluateWrite } from './control.js'
+import { buildBpCal, buildCfg, buildInfusion, buildSwitch, buildTest, evaluateWrite } from './control.js'
 
-/** @typedef {'sending' | 'sent' | 'applied' | 'saved' | 'overtaken' | 'timeout' | 'failed'} Phase */
+/** @typedef {'sending' | 'sent' | 'applied' | 'saved' | 'overtaken' | 'no-voice' | 'busy' | 'timeout' | 'failed'} Phase */
 
 export function createWriteStore({ writer, ts, now = Date.now }) {
   /** @type {Record<string, { key: string, phase: Phase, expected: any, prior?: any, sentAt: number, unitOffline: boolean, message?: string }>} */
@@ -35,11 +35,12 @@ export function createWriteStore({ writer, ts, now = Date.now }) {
         key === 'infusion' ? buildInfusion(fields, rev, stamp)
         : key === 'cfg' ? buildCfg(fields, stamp)
         : key === 'bpCal' ? buildBpCal(fields, stamp)
+        : key === 'test' ? buildTest(fields, stamp)
         : buildSwitch(fields.v, stamp)
       const path = `${bedId}/${key}`
       const t = now()
       // Expected values for the "applied" check. A server timestamp is not a number yet, so it is left out.
-      const expected = key === 'infusion' ? { rev: payload.rev } : key === 'bpCal' ? {} : { ...fields }
+      const expected = key === 'infusion' ? { rev: payload.rev } : key === 'bpCal' ? {} : { ...fields }  // test: { kind, id, n }
       put(path, { key, phase: 'sending', expected, prior, sentAt: t, unitOffline: false })
       const result = await writer.write(bedId, key, payload)
       if (result.ok) {

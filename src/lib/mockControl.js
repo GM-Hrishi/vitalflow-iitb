@@ -28,6 +28,7 @@ export function createMockControl() {
           else if (base.vitalsOn === false) Object.assign(next, { signal: 'ok', finger: true, heartRate: 74, spo2: 97, rhythm: 'regular' })
         }
         if (o.bpOn) next.bpOn = o.bpOn.v
+        if (o.test) next.testAck = { n: o.test.n, r: 'done' }
         if (o.bpCal && next.bpOn) {
           // A made-up trend near the cuff reading, enough to see the screen work.
           next.bpEst = { sys: o.bpCal.sys + 2, dia: o.bpCal.dia - 1, calAt: o.bpCal.at, experimental: true }

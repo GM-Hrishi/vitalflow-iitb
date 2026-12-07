@@ -4,6 +4,7 @@ import { DataGate } from '../components/DataGate.jsx'
 import { NumberField } from '../components/NumberField.jsx'
 import { Note } from '../components/Note.jsx'
 import { Switch } from '../components/Switch.jsx'
+import { UnitTestPanel } from '../components/UnitTestPanel.jsx'
 import { DemoOnly, WriteStatus } from '../components/WriteStatus.jsx'
 import { StatusTag } from '../components/StatusTag.jsx'
 import { validateBpCalDraft, validateCfgDraft } from '../lib/control.js'
@@ -16,7 +17,7 @@ import { isPending } from '../lib/writes.js'
 import { usePageMeta } from '../lib/usePageMeta.js'
 
 export function Component() {
-  usePageMeta('Bed settings', 'Prescribed rate, alarm limits, vitals and blood pressure estimate switches for one bed.', { noindex: true })
+  usePageMeta('Bed settings', 'Prescribed rate, alarm limits, vitals and blood pressure estimate switches, and speaker and LED tests, for one bed.', { noindex: true })
   return (
     <>
       <div className="vf-pagehead">
@@ -66,6 +67,7 @@ function BedSettings() {
       <CfgForm key={`${bed.id}-cfg`} bed={bed} />
       <VitalsSection key={`${bed.id}-vit`} bed={bed} />
       <BpSection key={`${bed.id}-bp`} bed={bed} />
+      <UnitTestPanel key={`${bed.id}-test`} bed={bed} />
     </div>
   )
 }

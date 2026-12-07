@@ -22,6 +22,7 @@ All existing fields stay as they are (CLAUDE.md "Live contract", plus `cfg`, `al
 | `bpEst` | object | `{sys, dia, calAt, experimental:true}` | Only when `bpOn` is true **and** a cuff calibration exists. sys 60–250, dia 30–150 mmHg (integers); `calAt` = epoch ms of the cuff reading. A **trend indicator** from one PPG sensor, not a measurement: never use it for alarms, never store it in history. |
 | `wifiSsid` | string | ≤ 32 chars | Network the unit is joined to. Absent when not connected. |
 | `rssi` | int | −127..0 dBm | Signal of that network. Absent when not connected. |
+| `testAck` | object | `{n, r}` | The last website hardware test the unit acted on (see "Hardware test" below). `n` = that request's `n`; `r` = `done` \| `no-voice` \| `busy`. Absent until the first test. |
 
 `signal` gains the value `"off"` (vitals switched off), in addition to `no-finger|acquiring|ok|motion|offline`.
 
@@ -59,6 +60,7 @@ The web may write any of these sub-objects. **Always write a whole sub-object** 
 | `vitalsOn` | `v` (bool), `updatedAt`, `updatedBy` | |
 | `bpOn` | `v` (bool), `updatedAt`, `updatedBy` | |
 | `bpCal` | `sys`, `dia`, `at`, `updatedAt`, `updatedBy` | One cuff reading: sys 70–250 > dia 40–150 mmHg; `at` = epoch ms when the cuff was read. |
+| `test` | `kind`, `id`, `n`, `updatedAt`, `updatedBy` | One-shot hardware test, see "Hardware test" below. |
 
 The rules check that `updatedAt <= now` (no future stamps); writing `ServerValue.TIMESTAMP` is the convention the device relies on.
 
@@ -78,7 +80,26 @@ The hospital patient ID for a bed. The device does not read or write it. Read an
 
 Any other key is rejected. Validator: `patients` in `firebase/database.rules.json`; the website checks the same pattern in `src/lib/patients.js`.
 
-## Unusual flow events: `events/<bed>/<13-digit epoch ms>`
+## Hardware test: `control/<bed>/test` (web) and `beds/<bed>/testAck` (device)
+
+From the Settings page, staff can play one voice phrase or show one LED colour to check the hardware. It is a one-shot request, not a setting.
+
+| Field | Values |
+|---|---|
+| `kind` | `say` \| `led` |
+| `id` | `say`: `fluid_low`, `bag_empty`, `flow_fast`, `flow_slow`, `flow_stopped`, `bag_disturbed`, `hr_low`, `hr_high`, `spo2_low`, `irregular`, `unresponsive` (the phrase ids of `firmware/voice_alerts_test/make_voice_clips.py`, same order as `SayId`). `led`: `red`, `orange`, `purple`, `white`, `blue`, `green` (the status colours of `ledService()`). |
+| `n` | int 1–2147483647, a new random number per tap. |
+| `updatedAt`, `updatedBy` | `ServerValue.TIMESTAMP`, `"web"`. |
+
+The device:
+
+- acts on a request **once**: only when `n` differs from the last `n` it acted on;
+- **skips** a request whose `updatedAt` is more than 30 s old by its NTP clock (a unit that was offline, or just rebooted, does not suddenly speak), and does not acknowledge it;
+- `say`: plays that phrase once, **even when muted**. Without voice clips it plays nothing and reports `no-voice`; during its own speaker test it reports `busy`;
+- `led`: shows that colour (steady, at the usual LED level) for 5 s, then the LED goes back to the current status colour;
+- reports `testAck: {n, r}` in its next `beds/<bed>` push (`r` = `done`, `no-voice` or `busy`). The website shows "played" or "showing" when `testAck.n` matches what it sent.
+
+ `events/<bed>/<13-digit epoch ms>`
 
 Written by the device, append-only; the key is the epoch ms when the event started.
 

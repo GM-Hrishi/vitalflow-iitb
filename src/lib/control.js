@@ -2,12 +2,48 @@
  * Everything the web may write, and the rules for writing it. Pure, no Firebase.
  *
  * The web NEVER writes under beds/ (the unit replaces that node every 300 ms).
- * It writes only control/<bed>/{infusion, cfg, vitalsOn, bpOn, bpCal}, always a
+ * It writes only control/<bed>/{infusion, cfg, vitalsOn, bpOn, bpCal, test}, always a
  * whole sub-object with set(), always with updatedAt (server timestamp) and
  * updatedBy "web". Ranges are those of docs/CONTRACT.md and firebase/database.rules.json.
  */
 
-export const CONTROL_KEYS = ['infusion', 'cfg', 'vitalsOn', 'bpOn', 'bpCal']
+export const CONTROL_KEYS = ['infusion', 'cfg', 'vitalsOn', 'bpOn', 'bpCal', 'test']
+
+/**
+ * Hardware test from the Settings page: one spoken phrase, or one LED colour for 5 s.
+ * Phrase ids and words are those of firmware/voice_alerts_test/make_voice_clips.py (same order).
+ */
+export const TEST_PHRASES = [
+  ['fluid_low', 'Fluid low'],
+  ['bag_empty', 'Bag empty'],
+  ['flow_fast', 'Fluid flowing fast'],
+  ['flow_slow', 'Fluid flowing slow'],
+  ['flow_stopped', 'Flow stopped'],
+  ['bag_disturbed', 'Check the bag'],
+  ['hr_low', 'Heart rate low'],
+  ['hr_high', 'Heart rate high'],
+  ['spo2_low', 'Oxygen low'],
+  ['irregular', 'Irregular heartbeat'],
+  ['unresponsive', 'Patient not responding'],
+].map(([id, text]) => ({ id, text }))
+
+/** The unit's status colours (ledService() in the firmware), with what each one means there. */
+export const TEST_COLORS = [
+  ['red', 'Red', 'Critical alarm', [255, 0, 0]],
+  ['orange', 'Orange', 'Caution', [255, 40, 0]],
+  ['purple', 'Purple', 'Unusual flow event', [140, 0, 255]],
+  ['white', 'White', 'Taring or no bottle', [255, 255, 255]],
+  ['blue', 'Blue', 'No Wi-Fi', [0, 0, 255]],
+  ['green', 'Green', 'All OK', [0, 255, 0]],
+].map(([id, label, meaning, rgb]) => ({ id, label, meaning, rgb }))
+
+const TEST_IDS = { say: TEST_PHRASES.map((p) => p.id), led: TEST_COLORS.map((c) => c.id) }
+export const TEST_NONCE_MAX = 2_147_483_647
+
+/** A fresh request number, so the unit acts on each tap once and says which one it did. */
+export function newTestNonce(rand = Math.random) {
+  return 1 + Math.floor(rand() * (TEST_NONCE_MAX - 1))
+}
 export const SAFE_BED_ID = /^[A-Za-z0-9_-]{1,48}$/
 
 /** [min, max], whole numbers. */
@@ -142,6 +178,10 @@ export function buildCfg(fields, ts) {
 export function buildSwitch(v, ts) {
   return { v: v === true, ...stamp(ts) }
 }
+/** One hardware test. `n` is the request number the unit echoes back as beds/<bed>/testAck.n. */
+export function buildTest(fields, ts) {
+  return { kind: fields.kind, id: fields.id, n: fields.n, ...stamp(ts) }
+}
 /** `at` is the moment of the cuff reading: the moment it is saved, by the server clock. */
 export function buildBpCal(fields, ts) {
   return { sys: fields.sys, dia: fields.dia, at: ts, ...stamp(ts) }
@@ -153,6 +193,7 @@ const SHAPES = {
   vitalsOn: ['v', 'updatedAt', 'updatedBy'],
   bpOn: ['v', 'updatedAt', 'updatedBy'],
   bpCal: ['sys', 'dia', 'at', 'updatedAt', 'updatedBy'],
+  test: ['kind', 'id', 'n', 'updatedAt', 'updatedBy'],
 }
 
 const inRange = (name, v) => Number.isInteger(v) && v >= LIMITS[name][0] && v <= LIMITS[name][1]
@@ -185,6 +226,10 @@ export function validatePayload(key, p) {
     case 'bpCal':
       if (!inRange('sys', p.sys) || !inRange('dia', p.dia) || p.sys <= p.dia) return bad('range')
       if (p.at === undefined || p.at === null) return bad('at')
+      break
+    case 'test':
+      if (!TEST_IDS[p.kind] || !TEST_IDS[p.kind].includes(p.id)) return bad('test id')
+      if (!Number.isInteger(p.n) || p.n < 1 || p.n > TEST_NONCE_MAX) return bad('n')
       break
   }
   return { ok: true }
@@ -226,7 +271,7 @@ export function makeWriter({ set, now = Date.now, minGapMs = MIN_WRITE_GAP_MS })
  * @param {any} reading  normalized beds/<bed>
  * @param {number} nowMs browser time
  * @param {boolean} unitOffline
- * @returns {'applied' | 'overtaken' | 'saved' | 'timeout' | 'offline' | 'waiting'}
+ * @returns {'applied' | 'overtaken' | 'saved' | 'no-voice' | 'busy' | 'timeout' | 'offline' | 'waiting'}
  */
 export function evaluateWrite(entry, reading, nowMs, unitOffline) {
   const { key, expected } = entry
@@ -242,6 +287,9 @@ export function evaluateWrite(entry, reading, nowMs, unitOffline) {
     if ((r.vitalsOn !== false) === expected.v) return 'applied'
   } else if (key === 'bpOn') {
     if ((r.bpOn === true) === expected.v) return 'applied'
+  } else if (key === 'test') {
+    const ack = r.testAck
+    if (ack && ack.n === expected.n) return ack.r === 'no-voice' || ack.r === 'busy' ? ack.r : 'applied'
   } else if (key === 'bpCal') {
     if (r.bpOn !== true) return 'saved'
     if (r.bpEst && r.bpEst.calAt !== entry.prior) return 'applied'
