@@ -23,6 +23,7 @@ struct Sim {
   bool opened = false, closed = false, timedOut = false, factoryReset = false;
   int saves = 0, infSaves = 0, runs = 0, doses = 0, resets = 0;
   int wifiOpens = 0, wifiRescans = 0, wifiPick = -1, vitalsToggles = 0;
+  int speakerRuns = 0, ledRuns = 0;
   ConfigField savedField = CF_RX;
   uint16_t savedValue = 0;
 
@@ -49,6 +50,8 @@ struct Sim {
       if (out.wifiRescan) wifiRescans++;
       if (out.wifiPick >= 0) wifiPick = out.wifiPick;
       if (out.toggleVitals) vitalsToggles++;
+      if (out.runTest == MT_SPEAKER) speakerRuns++;
+      if (out.runTest == MT_LED) ledRuns++;
     }
   }
   void idle(uint32_t ms) { run(ms, false, false, false); }
@@ -187,6 +190,49 @@ int main() {
     check("SELECT leaves Show IP", s.menu.screen == MENU_LIST && s.saves == 0);
   }
 
+  // ---- Speaker test and LED test rows
+  {
+    check("menu order: Show IP, Speaker test, LED test, Factory defaults, Exit",
+          ITEM_SHOW_IP + 1 == ITEM_SPEAKER_TEST && ITEM_SPEAKER_TEST + 1 == ITEM_LED_TEST &&
+              ITEM_LED_TEST + 1 == ITEM_FACTORY_DEFAULTS && ITEM_FACTORY_DEFAULTS + 1 == ITEM_EXIT && ITEM_COUNT == 14);
+    Sim s;
+    s.open();
+    while (s.menu.selected != ITEM_SPEAKER_TEST) s.clickDown();
+    s.clickSelect();
+    check("Speaker test asks the sketch to run it once", s.speakerRuns == 1 && s.ledRuns == 0);
+    check("  ... and the menu stays on the list, nothing saved, not editing",
+          s.menu.screen == MENU_LIST && s.menu.selected == ITEM_SPEAKER_TEST && s.saves == 0 && !s.menu.isEditing() && !s.closed);
+    s.clickDown();
+    check("DOWN goes on to LED test", s.menu.selected == ITEM_LED_TEST);
+    s.clickSelect();
+    check("LED test asks the sketch to run it once", s.ledRuns == 1 && s.speakerRuns == 1 && s.menu.screen == MENU_LIST);
+    s.clickDown();
+    check("then Factory defaults", s.menu.selected == ITEM_FACTORY_DEFAULTS);
+  }
+  {
+    Sim s;
+    s.open();
+    while (s.menu.selected != ITEM_LED_TEST) s.clickDown();
+    s.longSelect();
+    check("long SELECT on a test row is Back, it runs nothing", s.closed && s.speakerRuns == 0 && s.ledRuns == 0);
+  }
+  {
+    // The sketch blocks for the length of the test; without keepOpen() the 30 s timer would close the menu.
+    Sim s;
+    s.open();
+    while (s.menu.selected != ITEM_SPEAKER_TEST) s.clickDown();
+    s.clickSelect();
+    s.now += 31000;
+    s.menu.keepOpen(s.now);
+    s.idle(200);
+    check("keepOpen() after a 31 s test keeps the menu open", s.menu.isOpen() && !s.timedOut);
+    Sim t;
+    t.open();
+    t.now += 31000;
+    t.idle(200);
+    check("without keepOpen() the same wait times out (why it is needed)", !t.menu.isOpen() && t.timedOut);
+  }
+
   // ---- press model: short on release, long = Back
   {
     Sim s;
@@ -236,7 +282,7 @@ int main() {
     check("8th item visible without scrolling", s.menu.selected == 7 && s.menu.top == 0);
     s.clickDown();
     check("9th item scrolls the list by one", s.menu.selected == 8 && s.menu.top == 1);
-    for (int i = 0; i < 3; i++) s.clickDown();
+    for (int i = 0; i < ITEM_EXIT - 8; i++) s.clickDown();
     check("Exit is the last item", s.menu.selected == ITEM_EXIT && s.menu.top == ITEM_COUNT - MENU_VISIBLE_ROWS);
     s.clickDown();
     check("DOWN from Exit wraps to the top", s.menu.selected == ITEM_RATE && s.menu.top == 0);

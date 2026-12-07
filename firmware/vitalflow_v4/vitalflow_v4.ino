@@ -652,6 +652,7 @@ void ledStep(bool screen, int n, int total, const char *label) {
 }
 
 void ledTest(bool screen) {
+  ledTestUntil = 0;  // a website colour still being held must not outlive this test
   Serial.printf("[LED] start: GPIO%d, level %d of 255. Watch the small RGB LED on the board.\n", LED_PIN, LED_LEVEL);
   ledStep(screen, 1, 9, "pure RED");
   ledColor(255, 0, 0);
@@ -1305,9 +1306,11 @@ int buildLiveJson(char *body, size_t cap) {
   int len = 0;
   jsonAppend(body, cap, len,
     "{\"bed\":\"%s\",\"weightGrams\":%.1f,\"flowRateMlPerHr\":%.1f,\"bottlePercentRemaining\":%.1f,"
-    "\"bottleEmpty\":%s,\"lastUpdated\":%llu,\"sensorOnline\":%s,\"wifi\":%s,\"backlog\":%lu",
+    "\"bottleEmpty\":%s,\"bottlePresent\":%s,\"lastUpdated\":%llu,\"sensorOnline\":%s,\"wifi\":%s,\"backlog\":%lu",
     BED_ID, constrain(s.grossG, 0.0f, 5000.0f), s.flowMlPerHr, s.percent,
-    s.bottleEmpty ? "true" : "false", (unsigned long long)(s.timeSynced ? epochMs() : 0),
+    // bottleEmpty on the website means "ran dry": with no bottle hung it is false (g.bottleEmpty stays true internally).
+    (s.bottlePresent && s.bottleEmpty) ? "true" : "false", s.bottlePresent ? "true" : "false",
+    (unsigned long long)(s.timeSynced ? epochMs() : 0),
     (s.hxConnected && s.tared) ? "true" : "false", s.wifi ? "true" : "false",
     (unsigned long)logbook.backlog());
   // Always say why HR/SpO2 may be missing, so the dashboard need not guess.
@@ -1910,6 +1913,7 @@ void serviceAlarmEngine() {
   Reading r = {};
   r.bottlePercentRemaining = s.percent;
   r.bottleEmpty = s.bottleEmpty;
+  r.bottlePresent = s.bottlePresent;
   r.flowRateMlPerHr = s.flowMlPerHr;
   r.hasHeartRate = s.maxConnected && s.hrValid;
   r.heartRate = s.hr;
@@ -1934,7 +1938,8 @@ void serviceAlarmEngine() {
 
 const char *const MENU_LABELS[ITEM_COUNT] = {"Rate mL/hr", "Tolerance", "Low volume", "Bottle",
                                              "Infusion", "Wi-Fi", "Vitals", "BP estimate (exp)",
-                                             "Events", "Show IP", "Factory defaults", "Exit"};
+                                             "Events", "Show IP", "Speaker test", "LED test",
+                                             "Factory defaults", "Exit"};
 const char *const INF_ROW_LABELS[INF_ROW_COUNT] = {"", "Dose done +1", "Dose volume", "Doses done",
                                                    "Doses total", "Reset course", "Back"};
 
@@ -2654,6 +2659,16 @@ void serviceMenu() {
     bool on = g.vitalsOn;
     UNLOCK();
     if (setVitals(!on, "TFT")) stampLocal(metaVit, "vit");
+  }
+
+  // Speaker test / LED test rows: the same tests as serial "spk" and "led". They block loop() until
+  // done (speaker about 30 s: its own alarm sounds are paused, a website phrase meanwhile is "busy").
+  // A menu test never writes testAck. Afterwards the menu is drawn again and its 30 s timer restarts.
+  if (out.runTest != MT_NONE) {
+    if (out.runTest == MT_SPEAKER) speakerTest(false, true);
+    else ledTest(true);
+    menu.keepOpen(millis());
+    out.opened = true;  // full redraw of the list below
   }
 
   // Wi-Fi screen requests; netTask does the work.

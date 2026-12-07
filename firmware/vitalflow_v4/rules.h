@@ -176,6 +176,7 @@ struct AlarmSet {
 struct Reading {
   double bottlePercentRemaining;
   bool bottleEmpty;
+  bool bottlePresent = true;  // false = no bottle on the hook: no line alarms (vitals still run)
   double flowRateMlPerHr;
   bool hasHeartRate;      // heartRate is present
   double heartRate;
@@ -209,8 +210,10 @@ inline AlarmSet evaluate(const Reading &r, const Config &cfg, uint32_t nowMs) {
   const double pct = r.bottlePercentRemaining;
   const double flow = r.flowRateMlPerHr;
 
-  // An empty bottle explains a stopped line, so line alarms end here.
-  if (r.bottleEmpty || pct <= RULE_BOTTLE_EMPTY_PERCENT) {
+  if (!r.bottlePresent) {
+    // Nothing hangs on the hook, so there is no line to judge: no empty, stopped, flow or volume alarm.
+  } else if (r.bottleEmpty || pct <= RULE_BOTTLE_EMPTY_PERCENT) {
+    // An empty bottle explains a stopped line, so line alarms end here.
     critical[nCritical++] = ALARM_BOTTLE_EMPTY;
   } else {
     // Held back until flow has read zero for the grace time (wraps safely with millis()).

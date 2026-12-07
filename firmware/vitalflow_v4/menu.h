@@ -51,6 +51,8 @@ enum MenuItem : uint8_t {
   ITEM_BP,
   ITEM_EVENTS,
   ITEM_SHOW_IP,
+  ITEM_SPEAKER_TEST,
+  ITEM_LED_TEST,
   ITEM_FACTORY_DEFAULTS,
   ITEM_EXIT,
   ITEM_COUNT
@@ -69,6 +71,9 @@ enum InfRow : uint8_t {
 };
 
 enum InfAction : uint8_t { INF_ACT_NONE, INF_ACT_RUN, INF_ACT_DOSE, INF_ACT_RESET };
+
+// A hardware test picked from the list. The sketch runs it (it blocks for a while), then calls keepOpen().
+enum MenuTest : uint8_t { MT_NONE, MT_SPEAKER, MT_LED };
 
 inline bool menuItemField(uint8_t item, ConfigField &f) {
   switch (item) {
@@ -177,6 +182,7 @@ struct MenuOutput {
   int8_t wifiPick = -1;       // the user picked this network row
   bool wifiRescan = false;    // the user picked "Scan again"
   bool toggleVitals = false;  // the user confirmed switching vitals off or on
+  MenuTest runTest = MT_NONE; // the user picked Speaker test or LED test
 };
 
 struct MenuEngine {
@@ -198,6 +204,8 @@ struct MenuEngine {
   uint32_t lastPressMs = 0;
 
   bool isOpen() const { return screen != MENU_CLOSED; }
+  // After a blocking test: restart the 30 s timer, or the menu would time out at once.
+  void keepOpen(uint32_t now) { lastPressMs = now; }
   // A value or a yes/no is being chosen: website changes wait until it closes.
   bool isEditing() const {
     return screen == MENU_EDIT || screen == MENU_INF_EDIT || screen == MENU_CONFIRM_DEFAULTS ||
@@ -355,6 +363,10 @@ struct MenuEngine {
       screen = MENU_INFO;
     } else if (selected == ITEM_SHOW_IP) {
       screen = MENU_SHOW_IP;
+    } else if (selected == ITEM_SPEAKER_TEST) {
+      out.runTest = MT_SPEAKER;  // stays on the list; the sketch runs it
+    } else if (selected == ITEM_LED_TEST) {
+      out.runTest = MT_LED;
     } else if (selected == ITEM_FACTORY_DEFAULTS) {
       confirmYes = false;
       screen = MENU_CONFIRM_DEFAULTS;

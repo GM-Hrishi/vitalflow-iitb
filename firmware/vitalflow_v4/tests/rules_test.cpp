@@ -149,6 +149,7 @@ int main(int argc, char **argv) {
     Reading r = {};
     r.bottlePercentRemaining = rj.num("bottlePercentRemaining", 0);  // severity.js: ?? 0
     r.bottleEmpty = rj.flag("bottleEmpty");
+    r.bottlePresent = !rj.has("bottlePresent") || rj.flag("bottlePresent");  // missing = true, like the struct default
     r.flowRateMlPerHr = rj.num("flowRateMlPerHr", 0);                // severity.js: ?? 0
     r.hasHeartRate = rj.has("heartRate");
     r.heartRate = rj.num("heartRate", 0);
@@ -226,6 +227,7 @@ int main(int argc, char **argv) {
   check("grace across millis() rollover, still inside", !evaluate(wrap, d, 1000).has(ALARM_FLOW_STOPPED));
   check("grace across millis() rollover, expired", evaluate(wrap, d, 60000).has(ALARM_FLOW_STOPPED));
 
+  check("Reading defaults to a bottle present, so older cases keep their meaning", Reading{}.bottlePresent);
   check("noteFlowing moves only while flowing or empty",
         noteFlowing(5, 1, false, 9) == 5 && noteFlowing(5, 1.5, false, 9) == 9 && noteFlowing(5, 0, true, 9) == 9);
 

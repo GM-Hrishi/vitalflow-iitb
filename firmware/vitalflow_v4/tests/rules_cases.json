@@ -75,6 +75,20 @@
     {"name": "critical before caution, in declaration order",
      "reading": {"bottlePercentRemaining": 8, "flowRateMlPerHr": 0, "heartRate": 130, "rhythm": "irregular"}, "config": {}, "nowMs": 200000, "flowingAtMs": 100000, "expected": ["flow-stopped", "hr-high", "irregular-rhythm", "low-volume"]},
     {"name": "deviation and low volume together",
-     "reading": {"bottlePercentRemaining": 5, "flowRateMlPerHr": 200}, "config": {"rxMlHr": 100}, "nowMs": 100000, "flowingAtMs": 100000, "expected": ["flow-high", "low-volume"]}
+     "reading": {"bottlePercentRemaining": 5, "flowRateMlPerHr": 200}, "config": {"rxMlHr": 100}, "nowMs": 100000, "flowingAtMs": 100000, "expected": ["flow-high", "low-volume"]},
+    {"name": "no bottle: no line alarms, even with the internal empty flag and 0 percent",
+     "reading": {"bottlePercentRemaining": 0, "bottleEmpty": true, "bottlePresent": false, "flowRateMlPerHr": 0}, "config": {}, "nowMs": 900000, "flowingAtMs": 0, "expected": []},
+    {"name": "no bottle: no flow-stopped, flow-high or low-volume either",
+     "reading": {"bottlePercentRemaining": 5, "bottlePresent": false, "flowRateMlPerHr": 500}, "config": {"rxMlHr": 100}, "nowMs": 900000, "flowingAtMs": 0, "expected": []},
+    {"name": "no bottle: vitals alarms still run (hr-low only)",
+     "reading": {"bottlePercentRemaining": 0, "bottleEmpty": true, "bottlePresent": false, "flowRateMlPerHr": 0, "heartRate": 40}, "config": {}, "nowMs": 900000, "flowingAtMs": 0, "expected": ["hr-low"]},
+    {"name": "bottle present and empty still raises bottle-empty",
+     "reading": {"bottlePercentRemaining": 1, "bottleEmpty": true, "bottlePresent": true, "flowRateMlPerHr": 0}, "config": {}, "nowMs": 900000, "flowingAtMs": 0, "expected": ["bottle-empty"]},
+    {"name": "bottle just hung again after being away: no flow-stopped inside the 60 s grace",
+     "reading": {"bottlePercentRemaining": 90, "bottleEmpty": false, "bottlePresent": true, "flowRateMlPerHr": 0}, "config": {},
+     "history": [{"t": 100000, "flowRateMlPerHr": 0, "bottleEmpty": true}], "nowMs": 130000, "flowingAtMs": 0, "expected": []},
+    {"name": "same bottle, grace over (61 s after the hang): flow-stopped",
+     "reading": {"bottlePercentRemaining": 90, "bottleEmpty": false, "bottlePresent": true, "flowRateMlPerHr": 0}, "config": {},
+     "history": [{"t": 100000, "flowRateMlPerHr": 0, "bottleEmpty": true}], "nowMs": 161000, "flowingAtMs": 0, "expected": ["flow-stopped"]}
   ]
 }

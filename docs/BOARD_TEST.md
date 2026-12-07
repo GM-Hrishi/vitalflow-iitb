@@ -38,7 +38,7 @@ Serial monitor: COM3, 115200 baud, line ending "Newline". The Arduino IDE serial
   - on Home it opens the menu;
   - inside the menu it is **Back**, and any value being edited is thrown away.
 
-**Menu order.** 0 Rate mL/hr, 1 Tolerance, 2 Low volume, 3 Bottle, 4 Infusion, 5 Wi-Fi, 6 Vitals, 7 BP estimate (exp), 8 Events, 9 Show IP, 10 Factory defaults, 11 Exit. Eight rows fit on the screen, so the list scrolls. "DOWN x4" below means four short presses of DOWN from Rate.
+**Menu order.** 0 Rate mL/hr, 1 Tolerance, 2 Low volume, 3 Bottle, 4 Infusion, 5 Wi-Fi, 6 Vitals, 7 BP estimate (exp), 8 Events, 9 Show IP, 10 Speaker test, 11 LED test, 12 Factory defaults, 13 Exit. Eight rows fit on the screen, so the list scrolls. "DOWN x4" below means four short presses of DOWN from Rate.
 
 ---
 
@@ -87,6 +87,11 @@ Wi-Fi is not needed.
     - With the menu open, type `sim regular`. The banner below the menu keeps updating, and a `STAT` line prints every 5 s.
     - Type `sim off`.
 14. `inf show` prints the course state at any time.
+15. **Speaker test and LED test rows.** Open the menu and press DOWN 10 times from Rate.
+    - OK on Speaker test: the screen shows "SPEAKER TEST 1/16 ..." and steps through the beeps and the 11 phrases (about 30 s). The unit's own alarm sounds are paused meanwhile, so do not run it with a patient attached. Afterwards the menu is back with Speaker test selected. Serial prints `[SPK] ...`.
+    - OK on LED test: the screen shows "LED TEST 1/9 ..." and the board LED goes red, green, blue, red blinking, orange, purple, white, blue, green (about 17 s). Afterwards the menu is back. Serial prints `[LED] ...`.
+    - The menu does not close by itself right after a test (its 30 s timer restarts).
+    - A test started here is never reported to the website (no `testAck`).
 
 ## 2. Phase 3: Wi-Fi list with saved networks (`a5cc570`)
 
