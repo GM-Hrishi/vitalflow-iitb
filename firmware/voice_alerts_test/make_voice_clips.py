@@ -28,7 +28,9 @@ PHRASES = [  # (id, what it says, which firmware alert it is for)
     ("spo2_low",       "Oxygen low",             "low SpO2 (vitals alert)"),
     ("irregular",      "Irregular heartbeat",    "ALARM_IRREGULAR_RHYTHM"),
     ("unresponsive",   "Patient not responding", "ALARM_PATIENT_UNRESPONSIVE"),
+    ("no_bottle",      "No bottle",              "HANG IV BOTTLE banner (optional 12th clip)"),
 ]
+OPTIONAL = {"no_bottle"}  # skipped when its recording is missing; the unit then says "Check the bag"
 SILENCE = 330        # |sample| below this (about -40 dBFS) counts as silence
 MARGIN = RATE // 50  # keep 20 ms around the speech
 FADE = RATE * 15 // 1000
@@ -68,6 +70,9 @@ def main():
     clips = []
     for cid, text, use in PHRASES:
         hits = [p for p in glob.glob(os.path.join(a.src, cid + ".*"))]
+        if not hits and cid in OPTIONAL:
+            print(f"note: no recording for {cid}, left out")
+            continue
         if not hits:
             sys.exit(f"missing recording: {a.src}/{cid}.(wav|ogg|m4a|mp3)   says: \"{text}\"")
         clips.append((cid, text, use, clean(decode(hits[0]), cid)))
