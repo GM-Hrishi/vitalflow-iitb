@@ -2,12 +2,13 @@ import { lazy, Suspense } from 'react'
 import { Link, useParams } from 'react-router'
 
 import { AlarmBanner } from '../components/AlarmBanner.jsx'
+import { BottlePanel } from '../components/BottlePanel.jsx'
 import { BottleGlyph } from '../components/BottleLevel.jsx'
 import { DataGate } from '../components/DataGate.jsx'
 import { FlowBand } from '../components/FlowBand.jsx'
 import { Icon } from '../components/Icon.jsx'
-import { InfusionPanel } from '../components/InfusionPanel.jsx'
 import { Note } from '../components/Note.jsx'
+import { PatientPanel } from '../components/PatientPanel.jsx'
 import { SkeletonBar } from '../components/Skeleton.jsx'
 import { StatusTag } from '../components/StatusTag.jsx'
 import { SyncStatus } from '../components/SyncStatus.jsx'
@@ -15,7 +16,7 @@ import { VitalReadout } from '../components/VitalReadout.jsx'
 import { TIER_WORD } from '../lib/alarms.js'
 import { bottleSeverity, flowSeverity, heartSeverity, orderedRate, vitalFoot } from '../lib/bedView.js'
 import { formatClock, formatValue } from '../lib/format.js'
-import { formatDuration, remainingMl, timeToEmptyMs } from '../lib/derive.js'
+import { remainingMl } from '../lib/derive.js'
 import { bedLabel } from '../lib/reading.js'
 import { useTelemetry } from '../lib/telemetry.jsx'
 import { usePageMeta } from '../lib/usePageMeta.js'
@@ -24,7 +25,7 @@ const FlowChart = lazy(() => import('../components/FlowChart.jsx'))
 
 export function Component() {
   const { id = '' } = useParams()
-  usePageMeta(bedLabel(id), `Live flow, bottle level, vitals, infusion timer and alarms for ${bedLabel(id)}.`, { noindex: true })
+  usePageMeta(bedLabel(id), `Live flow, bottle level, vitals, time to empty and alarms for ${bedLabel(id)}.`, { noindex: true })
   return (
     <>
       <Link className="vf-crumb" to="/">
@@ -73,6 +74,7 @@ function BedDetail({ id }) {
           )}
           {bed.vitalsOff && <StatusTag variant="neutral">Vitals off</StatusTag>}
         </div>
+        <PatientPanel bed={bed} />
       </header>
 
       {!connected && !mock && (
@@ -112,6 +114,7 @@ function BedDetail({ id }) {
       <div className={`vf-detail${bed.unitOffline ? ' vf-stale' : ''}`}>
         <div className="vf-detail-col">
           <FlowPanel bed={bed} rx={rx} />
+          <BottlePanel bed={bed} now={now} />
           <section className="vf-panel vf-stack" aria-labelledby="trend-h">
             <h2 id="trend-h" className="vf-subhead">
               Flow trend
@@ -123,7 +126,6 @@ function BedDetail({ id }) {
         </div>
         <div className="vf-detail-col">
           <VitalsPanel bed={bed} />
-          <InfusionPanel bed={bed} />
           <LimitsPanel bed={bed} />
         </div>
       </div>
@@ -137,7 +139,6 @@ function FlowPanel({ bed, rx }) {
   const bottleSev = bottleSeverity(bed)
   const volume = r.capacityMl ?? r.cfg?.volumeMl
   const left = remainingMl(r, volume)
-  const eta = timeToEmptyMs(r, volume)
   return (
     <section className="vf-panel vf-stack" aria-labelledby="flow-h">
       <h2 id="flow-h" className="vf-subhead">
@@ -173,12 +174,6 @@ function FlowPanel({ bed, rx }) {
               {Number.isFinite(left) && Number.isFinite(volume) ? `, ${Math.round(left)} of ${Math.round(volume)} mL` : ''}
             </dd>
           </div>
-          {Number.isFinite(eta) && (
-            <div className="vf-kv">
-              <dt>Empty in about</dt>
-              <dd>{formatDuration(eta)}</dd>
-            </div>
-          )}
           <div className="vf-kv">
             <dt>Weight on the sensor</dt>
             <dd>{formatValue(r.weightGrams, 1)} g</dd>

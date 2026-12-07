@@ -32,9 +32,6 @@ export function formatValue(value, digits = 0) {
   return Number.isFinite(value) ? value.toFixed(digits) : '—'
 }
 
-/** Words for the infusion state. */
-export const INFUSION_WORD = { idle: 'Not started', running: 'Running', paused: 'Paused', done: 'Done' }
-
 /**
  * When something happened, in plain words: "21:40" today, "Yesterday 21:40", else "3 Dec 21:40".
  * "~" in front means the unit's clock was only an estimate (approxTime).

@@ -6,6 +6,7 @@ import {
   CONTROL_PATH,
   EVENTS_PATH,
   HISTORY_PATH,
+  PATIENTS_PATH,
   ensureSignedIn,
   isMockMode,
   rtdb,
@@ -14,7 +15,9 @@ import { deriveBedState, ingestBeds, resetSeen, sortBeds } from './bedState.js'
 import { mergeLoggedHistory } from './flowHistory.js'
 import { mockUnit } from './controlClient.js'
 import { createMockControl } from './mockControl.js'
-import { mockBeds, mockEvents, mockHistory } from './mockWard.js'
+import { mockBeds, mockEvents, mockHistory, mockPatients } from './mockWard.js'
+import { mockPatientStore } from './patientClient.js'
+import { normalizePatients } from './patients.js'
 import { normalizeEvent, normalizeHistorySample } from './reading.js'
 
 /**
@@ -24,6 +27,7 @@ import { normalizeEvent, normalizeHistorySample } from './reading.js'
  *   control/<bed>   what the web asked for (the only place the web writes, see control.js)
  *   events/<bed>    unusual-flow events (read only)
  *   history/<bed>   logged seconds, used for the longer chart window (read only)
+ *   patients/<bed>  hospital patient ID, written by the website (see patientClient.js)
  *
  * Mock mode (no Firebase config) feeds made-up beds through the same pipeline.
  * It is never a fallback: with config present and the database unreachable, the
@@ -56,6 +60,7 @@ export function TelemetryProvider({ children }) {
   const [data, setData] = useState(EMPTY)
   const [control, setControl] = useState(/** @type {Record<string, any>} */ ({}))
   const [events, setEvents] = useState(/** @type {Record<string, any[]>} */ ({}))
+  const [patients, setPatients] = useState(/** @type {Record<string, string>} */ ({}))
   const [conn, setConn] = useState({
     /** @type {DataStatus} */
     status: isMockMode ? 'mock' : 'connecting',
@@ -93,9 +98,18 @@ export function TelemetryProvider({ children }) {
     setTrendReady(Object.fromEntries(Object.keys(trend).map((id) => [id, true])))
     const timer = setInterval(tick, 1000)
     setEvents(parseEvents(mockEvents(startedAt)))
+    setPatients(mockPatients())
+    mockPatientStore.apply = (bedId, id) =>
+      setPatients((prev) => {
+        const next = { ...prev }
+        if (id) next[bedId] = id
+        else delete next[bedId]
+        return next
+      })
     return () => {
       clearInterval(timer)
       mockUnit.apply = null
+      mockPatientStore.apply = null
     }
   }, [])
 
@@ -137,6 +151,14 @@ export function TelemetryProvider({ children }) {
             clearTimeout(giveUp)
             setConn((c) => ({ ...c, status: 'unreachable' }))
           },
+        ),
+      )
+      // Not fatal if denied (rules not deployed yet): beds still show, just without IDs.
+      unsubscribers.push(
+        onValue(
+          ref(rtdb, PATIENTS_PATH),
+          (snap) => setPatients(normalizePatients(snap.val())),
+          (error) => console.error('patients/ read failed', error?.code),
         ),
       )
     })
@@ -200,8 +222,9 @@ export function TelemetryProvider({ children }) {
         trendReady: Boolean(trendReady[reading.id]),
         events: events[reading.id] ?? [],
         control: control[reading.id] ?? null,
+        patientId: patients[reading.id] ?? null,
       })),
-    [data, control, events, trendReady, now, conn.connected],
+    [data, control, events, patients, trendReady, now, conn.connected],
   )
 
   const value = useMemo(
@@ -212,10 +235,12 @@ export function TelemetryProvider({ children }) {
       connected: conn.connected,
       beds,
       sorted: sortBeds(beds),
+      /** { bedId: 'patient ID' } for every bed that has one, for the duplicate check. */
+      patients,
       now,
       retry,
     }),
-    [conn, beds, now, retry],
+    [conn, beds, patients, now, retry],
   )
 
   return <TelemetryContext.Provider value={value}>{children}</TelemetryContext.Provider>
@@ -236,7 +261,7 @@ function parseEvents(byBed) {
 /**
  * @returns {{
  *   status: DataStatus, mock: boolean, connected: boolean,
- *   beds: any[], sorted: any[], now: number, retry: () => void,
+ *   beds: any[], sorted: any[], patients: Record<string, string>, now: number, retry: () => void,
  * }}
  */
 export function useTelemetry() {

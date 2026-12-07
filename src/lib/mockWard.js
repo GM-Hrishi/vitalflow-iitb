@@ -153,3 +153,16 @@ export function mockEvents(now) {
     'bed-01': { [at(410)]: { type: 'slow', durationS: 75, peakFlow: 64, expectedFlow: 100, approxTime: true } },
   }
 }
+
+/** Demo patient IDs. Two beds are left without one so "No patient ID" shows too. */
+export function mockPatients() {
+  return {
+    'bed-01': 'MRN-20417',
+    'bed-02': 'MRN-20433',
+    'bed-03': 'MRN-20452',
+    'bed-05': 'MRN-20468',
+    'bed-06': 'MRN-20471',
+    'bed-07': 'MRN-20489',
+    'bed-09': 'MRN-20502',
+  }
+}

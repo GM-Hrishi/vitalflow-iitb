@@ -76,6 +76,9 @@ export const CONTROL_PATH = 'control'
 /** Unusual-flow events written by the unit, read only here. */
 export const EVENTS_PATH = 'events'
 
+/** Hospital patient ID per bed, written by the website only: patients/<bed> = { id, updatedAt, updatedBy }. */
+export const PATIENTS_PATH = 'patients'
+
 const useAnonAuth = env.VITE_FIREBASE_ANON_AUTH !== 'false'
 
 /**

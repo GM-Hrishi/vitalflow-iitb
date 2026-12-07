@@ -5,7 +5,7 @@ The data the bedside unit (firmware `firmware/vitalflow_v4/`) and the website ex
 ## Ground rules
 
 1. **The device owns `beds/<bed>`.** It replaces the whole node with one HTTPS `PUT` every 300 ms (and at once when the weight jumps by more than 3 g). Anything else written under `beds/<bed>` is wiped within a second. **The web never writes under `beds/`.**
-2. **The web writes only under `control/<bed>`.** The device reads it; it never writes there.
+2. **The web writes only under `control/<bed>` and `patients/<bed>`.** The device reads `control/`; it never writes either.
 3. The device also writes `history/<bed>` (unchanged, see CLAUDE.md) and `events/<bed>` (new). The web only reads these.
 4. The device authenticates with the database secret, which bypasses the rules. The validators therefore bind the web's writes and document the device's.
 5. The device pushes nothing to the cloud until its clock has synced over NTP (there is no RTC). Every timestamp it uploads is epoch milliseconds. A timestamp it could only estimate carries `approxTime: true`.
@@ -63,6 +63,20 @@ The web may write any of these sub-objects. **Always write a whole sub-object** 
 The rules check that `updatedAt <= now` (no future stamps); writing `ServerValue.TIMESTAMP` is the convention the device relies on.
 
 To see whether the device took a change, read `beds/<bed>`: the infusion object shows the new `rev`, `updatedAt` and `updatedBy: "web"`; `cfg`, `vitalsOn` and `bpOn` show the new values. Expect up to about 5 s (4 s poll plus one push).
+
+The website no longer shows the infusion timer or sends `control/<bed>/infusion` (since the Finale build, 8 Dec 2026). Its "This bottle" card is worked out from `fluidMl`, `capacityMl`, `flowRateMlPerHr` and `history/<bed>` instead. The device side of `infusion` is unchanged.
+
+## Patient ID: `patients/<bed>` (web only)
+
+The hospital patient ID for a bed. The device does not read or write it. Read and write: any signed-in user (`auth != null`). Clearing an ID removes the node.
+
+| Field | Type | Range / values | Notes |
+|---|---|---|---|
+| `id` | string | `^[A-Za-z0-9-]{1,20}$` | Hospital ID only. No names are stored. |
+| `updatedAt` | int | epoch ms, `<= now` | `ServerValue.TIMESTAMP`. |
+| `updatedBy` | string | `web` | |
+
+Any other key is rejected. Validator: `patients` in `firebase/database.rules.json`; the website checks the same pattern in `src/lib/patients.js`.
 
 ## Unusual flow events: `events/<bed>/<13-digit epoch ms>`
 

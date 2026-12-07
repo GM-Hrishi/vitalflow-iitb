@@ -1,7 +1,8 @@
 import { Link } from 'react-router'
 
 import { bottleSeverity, flowSeverity, heartSeverity, orderedRate, rowReason } from '../lib/bedView.js'
-import { INFUSION_WORD, formatAgo, formatElapsed } from '../lib/format.js'
+import { ENDS_FAR_MS, endsAtMs } from '../lib/bottle.js'
+import { formatAgo, formatClock } from '../lib/format.js'
 import { BottleLevel } from './BottleLevel.jsx'
 import { Icon } from './Icon.jsx'
 import { PriorityLamp } from './PriorityLamp.jsx'
@@ -34,13 +35,21 @@ export function BedRow({ bed, now }) {
   const rx = orderedRate(bed)
   const flowSev = flowSeverity(bed)
   const pct = r.bottlePercentRemaining
-  const inf = r.infusion
+  const ends = endsAtMs(bed, now)
+  let endsText = 'Not flowing'
+  if (bed.unitOffline || bed.loadCellOffline) endsText = '—'
+  else if (r.bottleEmpty) endsText = 'Empty'
+  else if (Number.isFinite(ends)) endsText = ends - now >= ENDS_FAR_MS ? 'Over 24 h' : formatClock(ends, true)
 
   return (
     <Link className="vf-bed" data-prio={prio} to={`/bed/${bed.id}`}>
       <PriorityLamp tier={bed.tier} offline={bed.unitOffline} />
       <span className="vf-bed-id">
         <span className="vf-bed-name">{bed.label}</span>
+        <span className="vf-bed-pid">
+          <span className="vf-sr">Patient ID: </span>
+          {bed.patientId ?? 'No patient ID'}
+        </span>
       </span>
       <span className="vf-bed-go">
         <Icon name="next" />
@@ -80,8 +89,8 @@ export function BedRow({ bed, now }) {
           <VitalCell bed={bed} value={r.spo2} label="SpO2" />
         </span>
         <span className="c-timer">
-          <span className="vf-cell-k">Infusion</span>
-          <span className="vf-cell-v">{inf ? (inf.state === 'running' ? formatElapsed(inf.elapsedSec) : INFUSION_WORD[inf.state]) : '—'}</span>
+          <span className="vf-cell-k">Ends</span>
+          <span className="vf-cell-v">{endsText}</span>
         </span>
         <span className="c-conn">
           <span className="vf-cell-k">Connection</span>
@@ -103,7 +112,7 @@ export function BedRowHead() {
       <span>Flow / ordered</span>
       <span>HR</span>
       <span>SpO₂</span>
-      <span className="c-timer">Infusion</span>
+      <span className="c-timer">Ends</span>
       <span className="c-conn">Connection</span>
       <span />
     </div>

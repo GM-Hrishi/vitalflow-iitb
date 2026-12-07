@@ -360,6 +360,25 @@
         }
       }
     },
+    "patients": {
+      ".read": "auth != null",
+      "$bedId": {
+        ".write": "auth != null && $bedId.matches(/^[A-Za-z0-9_-]{1,48}$/)",
+        ".validate": "newData.hasChildren(['id', 'updatedAt', 'updatedBy'])",
+        "id": {
+          ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9-]{1,20}$/)"
+        },
+        "updatedAt": {
+          ".validate": "newData.isNumber() && newData.val() <= now"
+        },
+        "updatedBy": {
+          ".validate": "newData.val() === 'web'"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
     "ward": {
       ".read": "auth != null",
       ".write": false,
