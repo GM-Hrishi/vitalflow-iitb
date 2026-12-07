@@ -41,15 +41,21 @@ export function BottlePanel({ bed, now }) {
           {word}
         </StatusTag>
       </div>
-      {status === 'sensor-offline' ? (
+      {status === 'sensor-offline' && (
         <p className="vf-small vf-muted">How much has been given is unknown until the weight sensor is connected again.</p>
-      ) : (
+      )}
+      {status === 'empty' && (
+        <p className="vf-small vf-muted">Empty, or no bottle on the sensor. Counting starts again when a bottle is hung.</p>
+      )}
+      {status !== 'sensor-offline' && (
         <>
           <div className="vf-vital">
             <span className="vf-vital-head">Given so far</span>
             <span className="vf-vital-val">
               <span className="vf-num-m">{Number.isFinite(given) ? Math.round(given) : '—'}</span>
-              <span className="vf-unit">{Number.isFinite(volume) ? `mL of ${Math.round(volume)} mL` : 'mL'}</span>
+              {Number.isFinite(given) && (
+                <span className="vf-unit">{Number.isFinite(volume) ? `mL of ${Math.round(volume)} mL` : 'mL'}</span>
+              )}
             </span>
             {Number.isFinite(pct) && (
               <span className="vf-level">

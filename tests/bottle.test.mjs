@@ -25,6 +25,8 @@ test('given: size minus what is left, clamped, NaN when unknown', () => {
   assert.equal(givenMl({ capacityMl: 500, fluidMl: -5 }), 500)
   assert.ok(Number.isNaN(givenMl({ fluidMl: 40 })))
   assert.ok(Number.isNaN(givenMl({ capacityMl: 500 })))
+  // Empty could be "ran dry" or "no bottle hung": the unit cannot tell, so no amount is claimed.
+  assert.ok(Number.isNaN(givenMl({ capacityMl: 500, fluidMl: 0, bottleEmpty: true })))
 })
 
 test('stretch: flowing since a known stop', () => {

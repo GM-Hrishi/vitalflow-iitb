@@ -29,8 +29,13 @@ export function bottleStatus(bed) {
   return Number.isFinite(r.flowRateMlPerHr) && r.flowRateMlPerHr > FLOW_STOPPED_ML_PER_HR ? 'running' : 'not-flowing'
 }
 
-/** mL that have left this bottle: its size minus what is left. NaN when either is unknown. */
+/**
+ * mL that have left this bottle: its size minus what is left. NaN when either is
+ * unknown, and NaN when the bottle reads empty: the unit cannot tell a bottle that
+ * ran dry from no bottle on the sensor, so nothing is claimed as given.
+ */
 export function givenMl(reading) {
+  if (reading?.bottleEmpty) return NaN
   const volume = bottleVolumeMl(reading)
   const left = remainingMl(reading, volume)
   if (!Number.isFinite(volume) || !Number.isFinite(left)) return NaN
