@@ -62,13 +62,7 @@ desktop.ini
 .vercel
 .netlify
 
-# Android app: generated web bundle and Gradle / IDE output
-app/DripTrace_Android_Project/app/app/src/main/assets/web/
-app/DripTrace_Android_Project/app/**/build/
-app/DripTrace_Android_Project/app/.gradle/
-app/DripTrace_Android_Project/app/local.properties
 *.apk
-app/DripTrace_Android_Project.zip
 
 # Firmware credentials (WiFi, database secret)
 secrets.h
@@ -78,8 +72,6 @@ nurse_app/app/build/
 nurse_app/.gradle/
 nurse_app/local.properties
 nurse_app/app/src/main/assets/web/firebase-config.json
-DripTrace_Final_Source/
-DripTrace_Final_Source.zip
 
 # Design canvas export (2.6 MB, not committed)
 docs/design/finale-screens.html

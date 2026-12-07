@@ -3,7 +3,7 @@
  * Standalone: no TFT, no libraries, no Wi-Fi. Open the Serial Monitor at 115200, "Newline".
  *
  * Wiring (pins only): HX711 DT -> GPIO40, SCK -> GPIO41, VCC -> 3V3, GND -> GND.
- * Load cell: Red E+, Black E-, White A+, Green A-  (as recorded in DRIPTRACE_FACTS.md).
+ * Load cell: Red E+, Black E-, White A+, Green A-  (as recorded in HARDWARE_FACTS.md).
  * Arduino IDE: ESP32S3 Dev Module, PSRAM OPI, Flash 16MB, USB CDC On Boot = Disabled,
  *   Upload Mode = UART0, port = the UART USB port (COM3).
  *

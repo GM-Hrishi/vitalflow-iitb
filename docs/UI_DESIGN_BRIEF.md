@@ -1,6 +1,6 @@
 # VitalFlow IITB - UI design brief (paste into a new Opus chat)
 
-You are the lead product designer for VitalFlow, a bedside IV-fluid and vitals monitor that will be shown to judges at the IITB-Honeywell Sustainability Hackathon Grand Finale (IIT Bombay, 8-9 Dec 2026, track: Healthcare and Medical Sustainability). Design the product's website and the unit's small screen from scratch. Do not reuse or imitate any earlier VitalFlow, DripTrace or Smart-IV visuals; treat this as a new brand.
+You are the lead product designer for VitalFlow, a bedside IV-fluid and vitals monitor that will be shown to judges at the IITB-Honeywell Sustainability Hackathon Grand Finale (IIT Bombay, 8-9 Dec 2026, track: Healthcare and Medical Sustainability). Design the product's website and the unit's small screen from scratch. Do not reuse or imitate any earlier VitalFlow, earlier project visuals; treat this as a new brand.
 
 ## Product
 A bedside unit weighs the saline bottle on a load cell, so it knows the flow rate and the remaining volume. A finger sensor gives pulse rate (HR) and SpO2. A 1.8 inch TFT with 3 buttons and a speaker show and sound alarms. It works fully offline on its own and syncs to the website over any Wi-Fi. It is alert-only: it never touches the drip.

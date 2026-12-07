@@ -80,7 +80,7 @@ inline bool configSet(Config &c, ConfigField f, int32_t value) {
 
 // ---------------------------------------------------------------- empty bottle
 // Drift-tolerant empty detection for the HX711 scale. Bench numbers behind it
-// (docs/hardware/DRIPTRACE_FACTS.md and the R2 bench run):
+// (docs/hardware/HARDWARE_FACTS.md and the R2 bench run):
 //   drift about 6 g in 60 s on the latest run, older runs up to 11 g peak-to-peak
 //   in 60 s (+/- 5.5 g); sample noise about 1 g; 10.9 samples/s.
 // So the limit sits at least 7 g of fluid above the calibrated empty weight, which

@@ -2,7 +2,7 @@
  * VitalFlow diagnostic sketch — MEASURE ONLY. Never writes to Firebase.
  *
  * Board: ESP32-S3-WROOM-1 N16R8 on CH343 UART0, 115200 baud.
- * Pins/configs identical to production (driptrace_esp32s3_firmware_final.ino).
+ * Pins/configs identical to production (the earlier production sketch).
  * Libraries identical to production: HX711 (Rob Tillaart 0.6.5),
  * SparkFun MAX3010x 1.1.2, Adafruit ST7735 1.11.0 / GFX 1.12.6, core i2s.
  *

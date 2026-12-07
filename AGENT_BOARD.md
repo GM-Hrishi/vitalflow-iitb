@@ -199,7 +199,7 @@ Commits on finale/web (no push, no deploy): 6e3326f shell, 934ed65 data layer, 8
 ## 2026-12-07 19:10 · Claude (chat)
 - Added firmware/hx711_calibration/hx711_calibration.ino: standalone, library-free HX711 calibration (DT 40, SCK 41). Serial commands z (zero), m <g> (known total mass), a / d <g> (base load plus known change), f (least-squares fit through zero, prints the HX_COUNTS_PER_GRAM line), w (live weight), c, h.
 - Not built with the ESP32 core or run on the board; only syntax-checked against stub headers. vitalflow_v4.ino and the dashboard constants NOT changed; the new factor goes in only after the user confirms the result.
-- Load cell wiring per docs/hardware/DRIPTRACE_FACTS.md: Red E+, Black E-, White A+, Green A-. A positive factor means swap white and green.
+- Load cell wiring per docs/hardware/HARDWARE_FACTS.md: Red E+, Black E-, White A+, Green A-. A positive factor means swap white and green.
 
 ## 2026-12-07 19:25 · Claude (chat)
 - hx711_calibration.ino: made fan-tolerant. Capture is now 5 s settle plus 100 readings with a trimmed mean (lowest and highest 20 percent dropped), warns when sd is over 1.5 g. New command s: 30 s survey reporting sd and peak-to-peak in grams under the fan.

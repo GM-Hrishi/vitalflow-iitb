@@ -6,7 +6,7 @@
 // Weight model for the simulated runs (1 sample per second, like serviceLoadCell):
 //   gross = 16 g bottle + fluid0 - rate * t + wander + noise
 //   wander = 5.5 g * sin(2 pi t / 60 s): 11 g peak-to-peak over 60 s, the worst
-//            HX711 wander measured (DRIPTRACE_FACTS.md); "noise only" runs use 0
+//            HX711 wander measured (HARDWARE_FACTS.md); "noise only" runs use 0
 //   noise  = uniform +/-1 g from a fixed-seed LCG (measured noise 0.6-1.3 g)
 #include <cmath>
 #include <cstdio>

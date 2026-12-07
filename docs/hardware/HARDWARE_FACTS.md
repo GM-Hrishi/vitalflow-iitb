@@ -1,7 +1,7 @@
 # VitalFlow hardware + website facts
 
 Measured 2026-10-08 on the real board. Plain facts, no recommendations.
-Raw logs: `tools/diag/logs/*.txt` (git-ignored). Diagnostic sketch: `tools/diag/driptrace_diag/driptrace_diag.ino`.
+Raw logs: `tools/diag/logs/*.txt` (git-ignored). Diagnostic sketch: `tools/diag/vitalflow_diag/vitalflow_diag.ino`.
 The database secret is deliberately not reproduced anywhere in this file.
 
 ---
@@ -41,10 +41,10 @@ Also said during the HR block: "these tests for heart rate sensors are enough" �
 | Second (inactive) library folder | `C:\Users\G M HRISHI\OneDrive\Documents\Arduino\libraries` — HX711 (Rob Tillaart) **0.6.3**, **Adafruit HX711 1.0.2**, Adafruit GFX 1.12.6; no MAX3010x, no ST7735 |
 | Duplicate trap | The bundled arduino-cli **without** `--config-file` resolves the OneDrive folder (HX711 0.6.3; `MAX30105.h` missing → compile fails). With `--config-file C:\Users\G M HRISHI\.arduinoIDE\arduino-cli.yaml` it resolves `Documents\Arduino` (HX711 0.6.5, SparkFun 1.1.2) — same as the IDE. |
 | FQBN (compiles + uploads) | `esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,CDCOnBoot=default,UploadMode=default` — core 3.3.12 has no `default_16MB`; `CDCOnBoot=default` = Disabled; `USBMode` default = hwcdc |
-| Production firmware | `C:\Users\G M HRISHI\Downloads\driptrace_esp32s3_firmware_final\driptrace_esp32s3_firmware_final.ino`, 36,165 bytes, modified 2026-10-08 18:18:42 +0530. Contains the RTDB secret in plain text (line 154). |
+| Production firmware | an earlier production sketch (local copy, not in this repo), 36,165 bytes, modified 2026-10-08 18:18:42 +0530. Contains the RTDB secret in plain text (line 154). |
 | Python | 3.11.1; **pyserial not installed**. Serial driven with .NET `System.IO.Ports.SerialPort` (DTR=false, RTS=false). |
 | Serial ports | `USB-Enhanced-SERIAL CH343 (COM3)` — `USB\VID_1A86&PID_55D3&REV_0445` (only port present) |
-| Firebase CLI | 15.20.0, logged in as the project owner; projects visible: air-write, driptrace-hackathon, vitalflow-86eab. Rules and hosting can be deployed from this PC. |
+| Firebase CLI | 15.20.0, logged in as the project owner; the project's Firebase projects are visible. Rules and hosting can be deployed from this PC. |
 
 ### HX711 (Rob Tillaart 0.6.5) — exact bodies
 
@@ -333,7 +333,7 @@ Facts from these bodies: `getIR()`/`getRed()` each wait up to 250 ms for new FIF
 ### Current-firmware serial captures
 
 **Capture A** (`current_fw_running.txt`, 60 s, no reset; the board had just been plugged in):
-`rst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)`, `mode:DIO, clock div:1`, `Connecting to WiFi...........`, `WiFi connected, IP: 10.199.21.118`, `Syncing time.........`, `Time synced.`, `DripTrace final firmware up.`, then `Firebase PUT -> HTTP 200` × 42. No `task_wdt`, `Guru Meditation`, `Brownout`, HTTP errors, or HX711/MAX30102 "NOT detected" lines.
+`rst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)`, `mode:DIO, clock div:1`, `Connecting to WiFi...........`, `WiFi connected, IP: 10.199.21.118`, `Syncing time.........`, `Time synced.`, the old firmware's start-up banner, then `Firebase PUT -> HTTP 200` × 42. No `task_wdt`, `Guru Meditation`, `Brownout`, HTTP errors, or HX711/MAX30102 "NOT detected" lines.
 
 **Capture B** (`current_fw_boot.txt`, 60 s, RTS reset pulse, DTR low; finger placed in the second half):
 `rst:0x1 (POWERON)` (how an EN-pin reset reports on this board), same boot lines (`Syncing time................`), `Firebase PUT -> HTTP 200` × 43, and 4 cycles of
@@ -479,7 +479,7 @@ Other facts:
 - Deployed RTDB rules (read over REST with the Firebase CLI's OAuth token) are **identical** to `firebase/database.rules.json` (normalized JSON, 1928 chars each).
 - `git status`: modified `src/components/ui.jsx`, `src/pages/Admin.jsx`, `src/pages/BedDetail.jsx` (delete-bed UI, uncommitted; +62 / −44); untracked `tools/`, `docs/`, `CLAUDE.md`. `tools/diag/logs/` is ignored by `.gitignore` (`logs/`). HEAD `45b0c45`.
 - `npm run build`: passes (Vite, built in 433 ms).
-- Hosting: `firebase.json` has a `hosting` block (`public: dist`, SPA rewrite, security headers). No `.firebaserc` and no `.firebase/` cache in the repo. Site `driptrace-hackathon`, live channel last release 2026-10-07 13:32:26; `https://driptrace-hackathon.web.app` returns Firebase's **"Site Not Found"** page — the app has never been deployed there.
+- Hosting: `firebase.json` has a `hosting` block (`public: dist`, SPA rewrite, security headers). No `.firebaserc` and no `.firebase/` cache in the repo. Site `<firebase-project>`, live channel last release 2026-10-07 13:32:26; `https://<firebase-project>.web.app` returns Firebase's **"Site Not Found"** page — the app has never been deployed there.
 - Android app: not audited (not on this PC yet, per answer 8).
 
 ## 7. Load cell recalibration with a known mass (2026-12-07)

@@ -92,7 +92,7 @@ Events raised while offline are kept on the unit's flash and uploaded when the n
 
 ## Wi-Fi notes
 
-- The unit keeps its own hotspot `DripTrace-<bed>` (http://192.168.4.1) running alongside the ward Wi-Fi (AP+STA mode).
+- The unit keeps its own hotspot `VitalFlow-<bed>` (http://192.168.4.1) running alongside the ward Wi-Fi (AP+STA mode).
 - Saved networks come only from `secrets.h` (up to 6, chosen at flash time); an unsaved network cannot be joined from the screen. WPA2-Enterprise is not supported.
 - At boot the unit scans once and joins the last network that worked (NVS), else the strongest saved one; 15 s at most, scan included, and no wait at all when no saved network is in range. While disconnected it scans every 30 s and does the same. A network picked on the TFT Wi-Fi screen (saved, or open and unsaved) is preferred until reboot. **A scan briefly disturbs the hotspot** (the radio leaves the AP channel for a moment), so a phone on the hotspot page may see a short stall; opening the Wi-Fi screen also scans.
 - "Wi-Fi connected" and "Cloud OK" are separate: a captive-portal network can connect with no internet, in which case `beds/<bed>` simply stops updating.

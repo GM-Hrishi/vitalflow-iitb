@@ -14,5 +14,5 @@ const WifiNet WIFI_NETS[] = {
 const char *DATABASE_URL = "https://your-project-default-rtdb.your-region.firebasedatabase.app";
 // Firebase Console > Project settings > Service accounts > Database secrets.
 const char *DATABASE_SECRET = "PASTE_DATABASE_SECRET_HERE";
-// Password for the bedside hotspot (DripTrace-<bed>). 8+ characters.
+// Password for the bedside hotspot (VitalFlow-<bed>). 8+ characters.
 const char *AP_PASSWORD = "change-me-123";

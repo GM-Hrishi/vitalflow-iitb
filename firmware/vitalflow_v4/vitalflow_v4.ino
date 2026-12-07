@@ -1,6 +1,6 @@
 /*
  * VitalFlow — ESP32-S3-WROOM-1 N16R8 firmware v4
- * A watchful eye on every drip. KERNEL PRIME'26 — Team Soldering Boys
+ * A watchful eye on every drip.
  *
  * BUILD: flash over the board's COM (UART bridge) port, not the native USB port,
  * and keep "USB CDC On Boot" = Disabled, so GPIO20 stays free for I2S BCLK.
@@ -29,10 +29,10 @@
  * With nothing stored in NVS the unit behaves like v3, plus the new screens, page,
  * payload fields and the FLOW STOPPED banner. Open items: FIRMWARE_QUESTIONS.md.
  *
- * Unchanged identifiers: AP SSID prefix "DripTrace-", DATABASE_URL, Firebase paths,
+ * Unchanged identifiers: DATABASE_URL, Firebase paths,
  * device ids.
  *
- * Rewritten from measured facts (docs/hardware/DRIPTRACE_FACTS.md, 2026-10-08):
+ * Rewritten from measured facts (docs/hardware/HARDWARE_FACTS.md, 2026-10-08):
  *
  *   LOAD CELL (HX711, Rob Tillaart library 0.6.5)
  *   - Calibrated on the real cell: -246.6 raw counts per gram (load makes the
@@ -75,7 +75,7 @@
  *   - dropsPerMin and severity are NOT sent: the dashboard derives both.
  *
  *   OFFLINE: 1 Hz log on the FAT partition (offline_log.h), backfilled to
- *   history/<bed> with exact NTP-anchored times; hotspot page DripTrace-<bed>
+ *   history/<bed> with exact NTP-anchored times; hotspot page VitalFlow-<bed>
  *   at http://192.168.4.1 (local_web.h). Rhythm model + patient baseline +
  *   possible-unresponsive rule in vitals_ml.h.
  *
@@ -138,7 +138,7 @@
 #include "secrets.h"  // WIFI_NETS, DATABASE_URL, DATABASE_SECRET, AP_PASSWORD (git-ignored)
 #ifndef SECRETS_HAS_WIFI_NETS
 // Old secrets.h (one network, no URL): behave exactly as before.
-const char *DATABASE_URL = "https://driptrace-hackathon-default-rtdb.asia-southeast1.firebasedatabase.app";
+const char *DATABASE_URL = "https://your-project-default-rtdb.asia-southeast1.firebasedatabase.app";
 const WifiNet WIFI_NETS[] = {{WIFI_SSID, WIFI_PASSWORD}};
 #endif
 const uint8_t WIFI_NETS_COUNT = sizeof(WIFI_NETS) / sizeof(WIFI_NETS[0]);
@@ -1967,7 +1967,7 @@ void drawMenu(const Config &live, const char *ip, bool forceAll) {
     drawMenuLine(16, "LAN IP", COLOR_GREY);
     drawMenuLine(26, ip[0] ? ip : "no WiFi", ST77XX_WHITE);
     drawMenuLine(42, "Hotspot", COLOR_GREY);
-    drawMenuLine(52, String("DripTrace-") + BED_ID, ST77XX_WHITE);
+    drawMenuLine(52, String("VitalFlow-") + BED_ID, ST77XX_WHITE);
     drawMenuLine(62, WiFi.softAPIP().toString(), ST77XX_WHITE);
   } else if (menu.screen == MENU_CONFIRM_DEFAULTS) {
     drawMenuTitle("Factory defaults", "");
@@ -2378,7 +2378,7 @@ void setupWiFiAndTime() {
   showBootStatus("WiFi", "Looking for saved networks...");
   // Hospital WiFi (station) plus the bedside hotspot (access point).
   WiFi.mode(WIFI_AP_STA);
-  String apSsid = String("DripTrace-") + BED_ID;
+  String apSsid = String("VitalFlow-") + BED_ID;
   if (WiFi.softAP(apSsid.c_str(), AP_PASSWORD)) {
     Serial.printf("Hotspot %s up: http://%s\n", apSsid.c_str(), WiFi.softAPIP().toString().c_str());
   } else {

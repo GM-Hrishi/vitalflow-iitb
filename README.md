@@ -254,7 +254,7 @@ g++ -std=c++17 -Wall -Wextra -o sync_merge_test sync_merge_test.cpp && ./sync_me
 | Unplug detection | sensor unplug caught in about 90 ms | 8 Oct 2026, breadboard |
 | Heart rate vs a smartwatch | best run within 4 bpm; averages read 6 to 15 bpm high | 8 Oct 2026, breadboard |
 
-Raw notes are in [`docs/hardware/DRIPTRACE_FACTS.md`](docs/hardware/DRIPTRACE_FACTS.md).
+Raw notes are in [`docs/hardware/HARDWARE_FACTS.md`](docs/hardware/HARDWARE_FACTS.md).
 
 ## Known limitations
 
@@ -263,7 +263,6 @@ Raw notes are in [`docs/hardware/DRIPTRACE_FACTS.md`](docs/hardware/DRIPTRACE_FA
 - SpO2 accuracy has not been measured, and heart rate reads high. Vitals are a trend at best.
 - No backup battery yet, so a power cut stops the unit.
 - The speaker currently runs from 3V3 and is quieter than intended.
-- The hotspot name still uses the earlier project prefix (`DripTrace-<bed>`).
 - Wi-Fi is 2.4 GHz only and cannot join WPA2-Enterprise networks.
 
 ## Roadmap

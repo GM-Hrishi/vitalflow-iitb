@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// DripTrace Firestore rules.
+// VitalFlow Firestore rules.
 //
 // Firestore holds bed metadata and prescribed flow ranges - configuration, not
 // live telemetry. Live readings go to the Realtime Database.

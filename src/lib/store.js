@@ -16,7 +16,7 @@ import { validateBedInput } from './validateBed.js'
  * path exists. Live telemetry still comes from Firebase.
  */
 
-const STORAGE_KEY = 'driptrace.ward.v1'
+const STORAGE_KEY = 'vitalflow.ward.v1'
 
 /**
  * @typedef {Object} Settings

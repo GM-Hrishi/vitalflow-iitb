@@ -2,7 +2,7 @@
  * VitalFlow hardware and threshold constants.
  *
  * The pin map below is the VitalFlow wiring on the ESP32-S3-WROOM-1 N16R8
- * (docs/hardware/DRIPTRACE_FACTS.md). It lives here as the single reference
+ * (docs/hardware/HARDWARE_FACTS.md). It lives here as the single reference
  * the dashboard and the setup screens read from. No firmware is generated
  * from it.
  */

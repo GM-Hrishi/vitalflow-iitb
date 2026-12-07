@@ -120,7 +120,7 @@ Before you start: `secrets.h` in the new format with 2+ saved networks.
 7. **Unsaved open network** (if there is one, e.g. a phone hotspot with no password). Short OK on it: the device joins it.
 8. **Captive portal or no internet** (optional: a hotspot with mobile data off). Line 1 stays green, and line 2 changes to `Cloud: no reply`.
 9. **Remember the last good network.** Reboot. Serial shows `last good '<ssid>'`, and the device joins that network first if it is in range.
-10. **Hotspot still works.** A phone on `DripTrace-bed-01` can open http://192.168.4.1. During a scan the page may stall briefly; that is expected.
+10. **Hotspot still works.** A phone on `VitalFlow-bed-01` can open http://192.168.4.1. During a scan the page may stall briefly; that is expected.
 
 ## 3. Phase 4: two-way sync (`b16c7a4`)
 

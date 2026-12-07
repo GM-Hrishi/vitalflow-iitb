@@ -1,6 +1,6 @@
 #pragma once
 /*
- * Bedside page. The ESP32 keeps its own access point (DripTrace-<bed>, WPA2,
+ * Bedside page. The ESP32 keeps its own access point (VitalFlow-<bed>, WPA2,
  * http://192.168.4.1) next to the hospital WiFi, and the server answers on both
  * interfaces, so a phone on the same hospital WiFi can open http://<LAN IP>/ and
  * keep its internet. No internet is needed to load the page.
@@ -116,7 +116,7 @@ void webLive() {
 void webState() {
   char body[LIVE_JSON_CAP + 48];
   int len = buildLiveJson(body, LIVE_JSON_CAP);
-  snprintf(body + len - 1, sizeof(body) - len + 1, ",\"ap\":\"DripTrace-%s\"}", BED_ID);
+  snprintf(body + len - 1, sizeof(body) - len + 1, ",\"ap\":\"VitalFlow-%s\"}", BED_ID);
   web.sendHeader("Cache-Control", "no-store");
   web.send(200, "application/json", body);
 }
