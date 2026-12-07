@@ -83,3 +83,7 @@ DripTrace_Final_Source.zip
 
 # Design canvas export (2.6 MB, not committed)
 docs/design/finale-screens.html
+
+# Placeholder TTS voice clips (Lessac voice, non-commercial licence). Rebuild from own recordings.
+firmware/voice_alerts_test/voice_src/
+firmware/voice_alerts_test/voice_clips.h
