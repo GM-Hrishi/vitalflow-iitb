@@ -148,6 +148,10 @@ function FlowPanel({ bed, rx }) {
         <Note tone="offline">
           <b>Weight sensor offline.</b> Bottle weight and flow are unknown until it is connected again.
         </Note>
+      ) : bed.noBottle ? (
+        <Note tone="info">
+          <b>No bottle hung.</b> Flow and bottle level show once a bottle is on the hook.
+        </Note>
       ) : (
         <div className="vf-hero">
           <BottleGlyph pct={r.bottlePercentRemaining} lowPct={r.cfg?.lowPct} sev={bottleSev} />
@@ -165,7 +169,7 @@ function FlowPanel({ bed, rx }) {
           </div>
         </div>
       )}
-      {!bed.loadCellOffline && (
+      {!bed.loadCellOffline && !bed.noBottle && (
         <dl className="vf-divide" style={{ margin: 0 }}>
           <div className="vf-kv">
             <dt>Bottle</dt>

@@ -31,6 +31,9 @@
         "bottleEmpty": {
           ".validate": "newData.isBoolean()"
         },
+        "bottlePresent": {
+          ".validate": "newData.isBoolean()"
+        },
         "heartRate": {
           ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 250"
         },

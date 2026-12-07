@@ -19,23 +19,25 @@ export function bottleVolumeMl(reading) {
 }
 
 /**
- * @returns {'sensor-offline' | 'empty' | 'running' | 'not-flowing'}
- * The device sends no "bottle present" flag, so "no bottle" is never claimed here.
+ * @returns {'sensor-offline' | 'no-bottle' | 'empty' | 'running' | 'not-flowing'}
+ * "no-bottle" only when the unit reports bottlePresent: false; older firmware never does.
  */
 export function bottleStatus(bed) {
   const r = bed?.reading ?? {}
   if (bed?.loadCellOffline) return 'sensor-offline'
+  if (bed?.noBottle) return 'no-bottle'
   if (r.bottleEmpty) return 'empty'
   return Number.isFinite(r.flowRateMlPerHr) && r.flowRateMlPerHr > FLOW_STOPPED_ML_PER_HR ? 'running' : 'not-flowing'
 }
 
 /**
  * mL that have left this bottle: its size minus what is left. NaN when either is
- * unknown, and NaN when the bottle reads empty: the unit cannot tell a bottle that
- * ran dry from no bottle on the sensor, so nothing is claimed as given.
+ * unknown, and NaN with no bottle hung. Older firmware (no bottlePresent) cannot tell
+ * a bottle that ran dry from no bottle, so an empty reading claims nothing there.
  */
 export function givenMl(reading) {
-  if (reading?.bottleEmpty) return NaN
+  if (reading?.bottlePresent === false) return NaN
+  if (reading?.bottleEmpty && reading?.bottlePresent !== true) return NaN
   const volume = bottleVolumeMl(reading)
   const left = remainingMl(reading, volume)
   if (!Number.isFinite(volume) || !Number.isFinite(left)) return NaN
@@ -77,7 +79,7 @@ export function flowingStretch(history, nowMs, gapMs = FLOW_GAP_MS) {
  * said honestly (sensor off, unit quiet, empty, not flowing).
  */
 export function endsAtMs(bed, nowMs) {
-  if (!bed || bed.unitOffline || bed.loadCellOffline || bed.reading?.bottleEmpty) return NaN
+  if (!bed || bed.unitOffline || bed.loadCellOffline || bed.noBottle || bed.reading?.bottleEmpty) return NaN
   const eta = timeToEmptyMs(bed.reading, bottleVolumeMl(bed.reading))
   return Number.isFinite(eta) ? nowMs + eta : NaN
 }

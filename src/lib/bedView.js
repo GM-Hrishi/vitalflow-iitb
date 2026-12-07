@@ -32,7 +32,10 @@ export function orderedRate(bed) {
 export function rowReason(bed, agoText) {
   if (bed.unitOffline) return `Unit offline · last update ${agoText}`
   const top = bed.alarms[0]
-  if (!top) return bed.vitalsOff ? 'No alarms · vitals off' : 'No alarms'
+  if (!top) {
+    const calm = bed.noBottle ? 'No bottle hung' : 'No alarms'
+    return bed.vitalsOff ? `${calm} · vitals off` : calm
+  }
   const more = bed.alarms.length > 1 ? ` (+${bed.alarms.length - 1} more)` : ''
   return `${TIER_WORD[top.tier]}: ${top.label}${more}`
 }

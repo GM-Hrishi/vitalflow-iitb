@@ -6,6 +6,7 @@ import { StatusTag } from './StatusTag.jsx'
 const TAG = {
   running: ['normal', 'ok', 'Running'],
   'not-flowing': ['neutral', 'stalled', 'Not flowing'],
+  'no-bottle': ['neutral', 'drop', 'No bottle'],
   empty: ['critical', 'high', 'Empty'],
   'sensor-offline': ['offline', 'offline', 'Sensor offline'],
 }
@@ -45,9 +46,16 @@ export function BottlePanel({ bed, now }) {
         <p className="vf-small vf-muted">How much has been given is unknown until the weight sensor is connected again.</p>
       )}
       {status === 'empty' && (
-        <p className="vf-small vf-muted">Empty, or no bottle on the sensor. Counting starts again when a bottle is hung.</p>
+        <p className="vf-small vf-muted">
+          {r.bottlePresent === true
+            ? 'This bottle has run dry.'
+            : 'Empty, or no bottle on the sensor. Counting starts again when a bottle is hung.'}
+        </p>
       )}
-      {status !== 'sensor-offline' && (
+      {status === 'no-bottle' && (
+        <p className="vf-small vf-muted">No bottle on the hook. Counting starts when a bottle is hung.</p>
+      )}
+      {status !== 'sensor-offline' && status !== 'no-bottle' && (
         <>
           <div className="vf-vital">
             <span className="vf-vital-head">Given so far</span>

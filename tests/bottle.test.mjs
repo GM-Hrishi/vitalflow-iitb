@@ -79,3 +79,37 @@ test('ends at: now plus time to empty, NaN when it cannot be said', () => {
   assert.ok(Number.isNaN(endsAtMs({ reading: { ...bed.reading, bottleEmpty: true } }, NOW)))
   assert.ok(Number.isNaN(endsAtMs({ reading: { ...bed.reading, flowRateMlPerHr: 0 } }, NOW)))
 })
+
+// --- no bottle hung (bottlePresent: false, newer firmware) ---------------------------
+import { bedAlarms } from '../src/lib/alarms.js'
+import { deriveBedState } from '../src/lib/bedState.js'
+import { rowReason } from '../src/lib/bedView.js'
+
+test('no bottle: own status, nothing claimed as given or ending', () => {
+  const r = { bottlePresent: false, bottleEmpty: false, capacityMl: 500, fluidMl: 0, flowRateMlPerHr: 0 }
+  assert.equal(bottleStatus({ noBottle: true, reading: r }), 'no-bottle')
+  assert.equal(bottleStatus({ noBottle: true, loadCellOffline: true, reading: r }), 'sensor-offline')
+  assert.ok(Number.isNaN(givenMl(r)))
+  assert.ok(Number.isNaN(endsAtMs({ noBottle: true, reading: { ...r, flowRateMlPerHr: 50, fluidMl: 100 } }, NOW)))
+})
+
+test('empty with a bottle hung (newer firmware) counts the whole bottle as given', () => {
+  assert.equal(givenMl({ bottlePresent: true, bottleEmpty: true, capacityMl: 500, fluidMl: 0 }), 500)
+  // Older firmware: no bottlePresent, so an empty reading claims nothing.
+  assert.ok(Number.isNaN(givenMl({ bottleEmpty: true, capacityMl: 500, fluidMl: 0 })))
+})
+
+test('no bottle drops line alarms but keeps vitals alarms', () => {
+  const list = bedAlarms({ deviceAlarms: ['bottle-empty', 'flow-stopped', 'hr-low'], unitOffline: false, vitalsOff: false, loadCellOffline: false, noBottle: true })
+  assert.deepEqual(list.map((a) => a.kind), ['hr-low'])
+})
+
+test('bed state: bottlePresent false means noBottle, unless the weight sensor is offline', () => {
+  const base = { id: 'bed-01', label: 'Bed 01', alarms: ['bottle-empty'], vitalsOn: true, sensorOnline: true, bottlePresent: false }
+  const bed = deriveBedState(base, { seenAt: NOW }, NOW)
+  assert.equal(bed.noBottle, true)
+  assert.equal(bed.alarms.length, 0)
+  assert.equal(rowReason(bed, 'just now'), 'No bottle hung')
+  assert.equal(deriveBedState({ ...base, sensorOnline: false }, { seenAt: NOW }, NOW).noBottle, false)
+  assert.equal(deriveBedState({ ...base, bottlePresent: undefined }, { seenAt: NOW }, NOW).noBottle, false)
+})

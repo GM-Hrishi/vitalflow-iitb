@@ -37,7 +37,7 @@ export function BedRow({ bed, now }) {
   const pct = r.bottlePercentRemaining
   const ends = endsAtMs(bed, now)
   let endsText = 'Not flowing'
-  if (bed.unitOffline || bed.loadCellOffline) endsText = '—'
+  if (bed.unitOffline || bed.loadCellOffline || bed.noBottle) endsText = '—'
   else if (r.bottleEmpty) endsText = 'Empty'
   else if (Number.isFinite(ends)) endsText = ends - now >= ENDS_FAR_MS ? 'Over 24 h' : formatClock(ends, true)
 
@@ -58,8 +58,8 @@ export function BedRow({ bed, now }) {
       <span className="vf-bed-cells">
         <span>
           <span className="vf-cell-k">Bottle</span>
-          {bed.loadCellOffline ? (
-            <span className="vf-cell-v vf-muted">No sensor</span>
+          {bed.loadCellOffline || bed.noBottle ? (
+            <span className="vf-cell-v vf-muted">{bed.loadCellOffline ? 'No sensor' : 'No bottle'}</span>
           ) : (
             <BottleLevel
               pct={pct}
@@ -71,7 +71,7 @@ export function BedRow({ bed, now }) {
         </span>
         <span>
           <span className="vf-cell-k">Flow</span>
-          {bed.loadCellOffline ? (
+          {bed.loadCellOffline || bed.noBottle ? (
             <span className="vf-cell-v vf-muted">—</span>
           ) : (
             <span className={`vf-cell-v${flowSev ? ` vf-sev-${flowSev}` : ''}`}>

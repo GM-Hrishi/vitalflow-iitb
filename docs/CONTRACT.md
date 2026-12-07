@@ -22,6 +22,7 @@ All existing fields stay as they are (CLAUDE.md "Live contract", plus `cfg`, `al
 | `bpEst` | object | `{sys, dia, calAt, experimental:true}` | Only when `bpOn` is true **and** a cuff calibration exists. sys 60–250, dia 30–150 mmHg (integers); `calAt` = epoch ms of the cuff reading. A **trend indicator** from one PPG sensor, not a measurement: never use it for alarms, never store it in history. |
 | `wifiSsid` | string | ≤ 32 chars | Network the unit is joined to. Absent when not connected. |
 | `rssi` | int | −127..0 dBm | Signal of that network. Absent when not connected. |
+| `bottlePresent` | bool | | `false`: no bottle on the hook (the unit shows HANG IV BOTTLE). Then also `bottleEmpty: false`, `fluidMl: 0`, `bottlePercentRemaining: 0`, `flowRateMlPerHr: 0`, and no line alarm (`bottle-empty`, `flow-stopped`, `flow-high`, `flow-low`, `low-volume`). `true`: a bottle is hung, and `bottleEmpty: true` then means it ran dry. Absent (older firmware): the website cannot tell "no bottle" from "empty". |
 | `testAck` | object | `{n, r}` | The last website hardware test the unit acted on (see "Hardware test" below). `n` = that request's `n`; `r` = `done` \| `no-voice` \| `busy`. Absent until the first test. |
 
 `signal` gains the value `"off"` (vitals switched off), in addition to `no-finger|acquiring|ok|motion|offline`.

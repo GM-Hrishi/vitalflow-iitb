@@ -49,6 +49,7 @@ function calm(now, over = {}) {
     unresponsive: false,
     fluidMl: 62,
     capacityMl: 100,
+    bottlePresent: true,
     cfg: { rxMlHr: 100, devPct: 30, lowPct: 10, volumeMl: 100 },
     vitalsOn: true,
     bpOn: false,
@@ -103,6 +104,10 @@ export function mockBeds(now, startedAt) {
     }),
     'bed-14': calm(startedAt - OFFLINE_FOR_MS, { lastUpdated: startedAt - OFFLINE_FOR_MS }),
     'bed-15': calm(now, { sensorOnline: false, weightGrams: 0, flowRateMlPerHr: 0, bottlePercentRemaining: 0 }),
+    // Bottle lifted off: only the tube hangs on the hook. Newer firmware says so with bottlePresent: false.
+    'bed-16': calm(now, {
+      bottlePresent: false, bottleEmpty: false, weightGrams: 14.2, fluidMl: 0, bottlePercentRemaining: 0, flowRateMlPerHr: 0,
+    }),
   }
 }
 

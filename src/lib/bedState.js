@@ -69,11 +69,14 @@ export function deriveBedState(reading, tracker, nowMs, { connected = true } = {
   const unitOffline = connected && tracker !== undefined && nowMs - tracker.seenAt >= UNIT_OFFLINE_AFTER_MS
   const vitalsOff = reading.vitalsOn === false
   const loadCellOffline = reading.sensorOnline === false
+  // Only when the unit says so (newer firmware). A dead weight sensor wins: then nothing is known.
+  const noBottle = !loadCellOffline && reading.bottlePresent === false
   const alarms = bedAlarms({
     deviceAlarms: reading.alarms,
     unitOffline,
     vitalsOff,
     loadCellOffline,
+    noBottle,
     reading,
   })
   return {
@@ -85,6 +88,7 @@ export function deriveBedState(reading, tracker, nowMs, { connected = true } = {
     lastSeenAt: tracker?.seenAt ?? null,
     vitalsOff,
     loadCellOffline,
+    noBottle,
     alarms,
     tier: topTier(alarms),
   }

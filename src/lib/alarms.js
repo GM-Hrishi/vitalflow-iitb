@@ -108,10 +108,11 @@ export function describeAlarm(kind, reading) {
  * @param {boolean} input.unitOffline    Browser has not seen the unit report for 15 s.
  * @param {boolean} input.vitalsOff      Pulse oximeter switched off on the unit.
  * @param {boolean} input.loadCellOffline  Weight sensor not connected.
+ * @param {boolean} [input.noBottle]     The unit reports no bottle hung: no bottle or flow alarm can be true.
  * @param {object} [input.reading]       Used only for the plain-words detail line.
  * @returns {Alarm[]}
  */
-export function bedAlarms({ deviceAlarms, unitOffline, vitalsOff, loadCellOffline, reading }) {
+export function bedAlarms({ deviceAlarms, unitOffline, vitalsOff, loadCellOffline, noBottle = false, reading }) {
   // A dead unit shows one thing: it is offline. Its last alarms are stale and
   // must not look current.
   if (unitOffline) return [withDetail(resolveAlarm('unit-offline'), reading)]
@@ -123,6 +124,7 @@ export function bedAlarms({ deviceAlarms, unitOffline, vitalsOff, loadCellOfflin
     // not connected makes every bottle and flow alarm meaningless.
     if (vitalsOff && alarm.group === 'vitals') continue
     if (loadCellOffline && alarm.group === 'line') continue
+    if (noBottle && alarm.group === 'line') continue
     list.push(alarm)
   }
   if (loadCellOffline) list.push(resolveAlarm('weight-sensor-offline'))

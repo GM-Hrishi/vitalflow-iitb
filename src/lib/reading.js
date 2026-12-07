@@ -74,6 +74,8 @@ export function normalizeReading(raw, id, now = Date.now()) {
     dropsPerMin,
     bottlePercentRemaining: bounded(raw.bottlePercentRemaining, 0, 100),
     bottleEmpty: raw.bottleEmpty === true,
+    // false: no bottle on the hook (the unit shows HANG IV BOTTLE). Absent on older firmware: not known.
+    bottlePresent: typeof raw.bottlePresent === 'boolean' ? raw.bottlePresent : undefined,
     vitalsOn: !vitalsOff,
     ...(vitalsOff
       ? VITALS_OFF
