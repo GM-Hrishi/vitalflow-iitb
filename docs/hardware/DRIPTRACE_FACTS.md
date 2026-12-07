@@ -481,3 +481,27 @@ Other facts:
 - `npm run build`: passes (Vite, built in 433 ms).
 - Hosting: `firebase.json` has a `hosting` block (`public: dist`, SPA rewrite, security headers). No `.firebaserc` and no `.firebase/` cache in the repo. Site `driptrace-hackathon`, live channel last release 2026-10-07 13:32:26; `https://driptrace-hackathon.web.app` returns Firebase's **"Site Not Found"** page — the app has never been deployed there.
 - Android app: not audited (not on this PC yet, per answer 8).
+
+## 7. Load cell recalibration with a known mass (2026-12-07)
+
+Sketch `firmware/hx711_calibration/`. Cell rating 10 kg (row 4 above). Final wiring: Red E+, Black E-, White A+, Green A-. Earlier in the session white and green were on the opposite terminals and readings had the wrong sign until swapped. All values are trimmed means of 100 readings (lowest and highest 20 % dropped), HX711 at about 10 sps.
+
+**Reference mass:** iPhone 14 Pro, 206 g (Apple tech spec, rounded to the gram), in a plastic bag. The bag was hung empty and zeroed first, so only the phone counts. Fan off for the phone points.
+
+| Capture | Raw change | counts/g | Noise sd |
+|---|---|---|---|
+| Phone point (first session) | -50661.4 | -245.93 | 0.22 g (old scale) |
+| Phone point 1 (after restart) | -50770.3 | -246.46 | 0.25 g |
+| Phone point 2 | -50830.5 | -246.75 | 0.35 g |
+
+Fit through zero over points 1 and 2: **-246.60 counts/g**, spread 0.1 %, errors +/-0.12 g. This is the value applied to the firmware (-246.6).
+
+**Bag:** about 13.2 g (live reading with the bag removed after zeroing on it).
+
+**Why -255.85 was replaced:** it assumed exactly 100.5 g of fluid in the 100 mL bottle. At -246.6, the same bottle's full-minus-empty difference (full -110177.0, empty -81896.7 fan off, same hook zero) is 28280.3 counts = about 114.7 g, so the real fill is larger than nominal. A bottle-based figure of -281 computed the same evening used the nominal fill and was wrong for that reason; it is not used. Derived at -246.6: empty 100 mL bottle about 13.2 g, full about 127.9 g.
+
+**Noise and drift (fan on unless noted):** empty hook sd 0.18-0.23 g, peak-to-peak about 1 g. 100 mL bottle sd 0.22 g, peak-to-peak 1.1-1.4 g. Empty bottle fan off vs on moved the reading by about 291 counts (about 1.2 g). Empty-hook reading was -78647.8, -78943.2 and -78738.1 over about 50 minutes (within about 1.2 g).
+
+**Heavy-load check (inconclusive):** 500 mL DNS bottle as base, bag plus phone added (219.2 g): -244.17, -236.86, -234.79 counts/g. The readings kept creeping (several grams between captures) and noise was higher (sd 0.7-0.8 g, peak-to-peak 3-4 g with the large soft bottle hanging beside the bag), so linearity at the heavy end is not confirmed. A live reading of the 500 mL DNS bottle reached about 507 g and was still rising about 0.2 g/s.
+
+**External reference, not measured here:** US spec sheets list the specific gravity of 5 % dextrose with 0.9 % sodium chloride at 1.02 to 1.023 (Baxter, B. Braun) and fill ranges of 530-565 mL for a 500 mL bag (Baxter). The firmware still uses 1.005 g/mL.
