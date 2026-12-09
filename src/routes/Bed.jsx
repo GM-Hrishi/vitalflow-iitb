@@ -113,7 +113,6 @@ function BedDetail({ id }) {
 
       <div className={`vf-detail${bed.unitOffline ? ' vf-stale' : ''}`}>
         <div className="vf-detail-col">
-          <FlowPanel bed={bed} rx={rx} />
           <BottlePanel bed={bed} now={now} />
           <section className="vf-panel vf-stack" aria-labelledby="trend-h">
             <h2 id="trend-h" className="vf-subhead">
@@ -123,6 +122,7 @@ function BedDetail({ id }) {
               <FlowChart series={bed.history} ready={bed.trendReady} rx={rx ?? undefined} devPct={r.cfg?.devPct} />
             </Suspense>
           </section>
+          <FlowPanel bed={bed} rx={rx} />
         </div>
         <div className="vf-detail-col">
           <VitalsPanel bed={bed} />
